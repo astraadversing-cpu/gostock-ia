@@ -3,7 +3,7 @@
 import { useActionState, useState, useTransition } from "react";
 import { Check, Copy, Lock, ShieldAlert } from "lucide-react";
 import { useStatus } from "@/components/status-provider";
-import { convertSol, lockRealTrading, requestWithdrawal, setMode, setWithdrawalWallet, unlockRealTrading, type ActionState } from "./actions";
+import { convertSol, lockRealTrading, requestWithdrawal, requestYieldWithdrawal, setMode, setWithdrawalWallet, unlockRealTrading, type ActionState } from "./actions";
 
 function Msg({ s }: { s: ActionState }) {
   if (!s.message) return null;
@@ -90,6 +90,30 @@ export function WithdrawForm({ disabled }: { disabled: boolean }) {
       <CodeField />
       <button className="btn-primary w-full" disabled={pending || disabled}>
         {pending ? "Enviando…" : "SACAR"}
+      </button>
+      <Msg s={state} />
+    </form>
+  );
+}
+
+export function YieldWithdrawForm({ disabled, max }: { disabled: boolean; max: number }) {
+  const [state, action, pending] = useActionState(requestYieldWithdrawal, {});
+  const [amount, setAmount] = useState("");
+  const none = max < 0.01;
+  return (
+    <form action={action} className="space-y-3">
+      <label className="field">
+        <span>Valor em USDC (máx. {max.toFixed(2)})</span>
+        <div className="flex gap-2">
+          <input name="amount" inputMode="decimal" placeholder="0,00" required value={amount} onChange={(e) => setAmount(e.target.value)} className="flex-1" />
+          <button type="button" className="btn-ghost !border-line !h-11 px-3 text-[12px]" disabled={none} onClick={() => setAmount(max.toFixed(2).replace(".", ","))}>
+            TUDO
+          </button>
+        </div>
+      </label>
+      <CodeField />
+      <button className="btn-primary w-full" disabled={pending || disabled || none}>
+        {pending ? "Enviando…" : "SACAR RENDIMENTO"}
       </button>
       <Msg s={state} />
     </form>

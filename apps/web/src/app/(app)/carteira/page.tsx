@@ -1,10 +1,10 @@
 import QRCode from "qrcode";
-import { ArrowDownToLine, ArrowUpFromLine, Gauge, Landmark, Repeat, ShieldCheck, Wallet } from "lucide-react";
+import { ArrowDownToLine, ArrowUpFromLine, Gauge, Landmark, PiggyBank, Repeat, ShieldCheck, Wallet } from "lucide-react";
 import type { WorkerInfo } from "@gostock/core";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { Empty, PageHeader, Panel, fmtDateTime, timeAgo } from "@/components/ui";
 import { createSupabaseServer } from "@/lib/supabase/server";
-import { ConvertForm, CopyAddress, DestinationForm, RealTradingPanel, WithdrawForm } from "./wallet-forms";
+import { ConvertForm, CopyAddress, DestinationForm, RealTradingPanel, WithdrawForm, YieldWithdrawForm } from "./wallet-forms";
 
 export const dynamic = "force-dynamic";
 
@@ -26,14 +26,20 @@ function n(v: unknown) {
 export default async function WalletPage() {
   const supabase = await createSupabaseServer();
   const now = Date.now();
-  const [{ data: wallets }, { data: deposits }, { data: withdrawals }, { data: balances }, { data: settings }, { data: hb }] = await Promise.all([
+  const [{ data: wallets }, { data: deposits }, { data: withdrawals }, { data: balances }, { data: settings }, { data: hb }, { data: yieldData }] = await Promise.all([
     supabase.from("wallets").select("kind,address,label,active_from,revoked_at,sol_balance,usdc_balance,balance_checked_at,reconciled_ok,reconcile_detail,created_at"),
     supabase.from("deposits").select("id,asset,amount,usd_value,status,signature,detected_at").order("detected_at", { ascending: false }).limit(20),
-    supabase.from("withdrawals").select("id,asset,amount,fee,status,destination,signature,error,requested_at").order("requested_at", { ascending: false }).limit(20),
+    supabase.from("withdrawals").select("id,asset,amount,fee,status,destination,signature,error,requested_at,kind").order("requested_at", { ascending: false }).limit(20),
     supabase.from("balances").select("account,asset,amount"),
     supabase.from("settings").select("real_trading_unlocked,mode,trading_enabled").single(),
     supabase.from("worker_heartbeats").select("info,last_seen").order("last_seen", { ascending: false }).limit(1).maybeSingle(),
+    supabase.rpc("get_yield"),
   ]);
+  const y = (yieldData ?? {}) as { earned?: number; withdrawn?: number; free_usdc?: number; withdrawable?: number };
+  const yEarned = n(y.earned);
+  const yWithdrawn = n(y.withdrawn);
+  const yAvail = n(y.withdrawable);
+  const yLeft = yEarned - yWithdrawn;
   const info = (hb?.info ?? {}) as WorkerInfo;
   const fx = info.fx;
   const walletInfo = info.wallet;
@@ -155,7 +161,44 @@ export default async function WalletPage() {
           <ConvertForm maxSol={availSol - 0.03} />
         </Panel>
 
-        <Panel title="Sacar" icon={ArrowUpFromLine} className="lg:col-span-3">
+        <Panel title="Sacar rendimento" icon={PiggyBank} className="lg:col-span-3">
+          <div className="grid gap-6 md:grid-cols-2">
+            <div>
+              <p className="text-[12px] text-muted">Disponível para saque agora</p>
+              <p className={`text-[26px] font-semibold font-mono ${yAvail > 0 ? "text-[#1fd17a]" : ""}`}>{usdTxt(yAvail)}</p>
+              <p className="text-[13px] text-muted font-mono">{brlTxt(yAvail)}</p>
+              <dl className="space-y-2 text-[13px] mt-4">
+                <div className="flex justify-between gap-3">
+                  <dt className="text-muted">Rendimento líquido realizado</dt>
+                  <dd className={`font-mono ${yEarned > 0 ? "text-[#1fd17a]" : yEarned < 0 ? "text-[#ff6b7a]" : ""}`}>{usdTxt(yEarned)}</dd>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <dt className="text-muted">Rendimento já sacado</dt>
+                  <dd className="font-mono">{usdTxt(yWithdrawn)}</dd>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <dt className="text-muted">Saldo de rendimento</dt>
+                  <dd className="font-mono">{usdTxt(yLeft)}</dd>
+                </div>
+              </dl>
+              {yLeft > yAvail + 0.005 && yAvail >= 0 && yLeft > 0 && (
+                <p className="text-[11px] text-[#f5c46b] mt-3">Parte do rendimento está dentro de posições abertas. Ela libera quando o bot vender.</p>
+              )}
+            </div>
+            <div>
+              <ul className="text-[12px] text-muted list-disc pl-4 space-y-1 mb-3">
+                <li>Só conta lucro <b className="text-ink">já realizado</b> (vendas concluídas), com todas as taxas descontadas. Lucro de posição aberta não entra.</li>
+                <li>O capital depositado não é tocado e o bot <b className="text-ink">continua operando</b> normalmente.</li>
+                <li>Se houver prejuízo depois, ele é descontado do rendimento antes de liberar um novo saque.</li>
+                <li>Vai em USDC para o seu destino cadastrado.</li>
+              </ul>
+              <YieldWithdrawForm disabled={!destActive || walletInfo?.status !== "ready"} max={yAvail} />
+              {!destActive && <p className="text-[11px] text-muted mt-2">{dest ? `O destino libera em ${fmtDateTime(dest.active_from)}.` : "Cadastre um destino de saque abaixo."}</p>}
+            </div>
+          </div>
+        </Panel>
+
+        <Panel title="Sacar do saldo (2ª opção)" icon={ArrowUpFromLine} className="lg:col-span-3">
           <div className="grid gap-6 md:grid-cols-2">
             <div>
               {dest ? (
@@ -173,7 +216,7 @@ export default async function WalletPage() {
             </div>
             <div>
               <p className="text-[13px] text-muted mb-3">
-                Disponível: {availUsdc.toFixed(2)} USDC · {Math.max(0, availSol - 0.01).toFixed(4)} SOL (0,01 SOL fica para a taxa). Valores em posições precisam ser vendidos antes.
+                Saque livre, inclusive do capital depositado (o bot passa a operar com menos). Disponível: {availUsdc.toFixed(2)} USDC · {Math.max(0, availSol - 0.01).toFixed(4)} SOL (0,01 SOL fica para a taxa). Valores em posições precisam ser vendidos antes.
               </p>
               <WithdrawForm disabled={!destActive || walletInfo?.status !== "ready"} />
             </div>
@@ -213,12 +256,13 @@ export default async function WalletPage() {
             <div className="overflow-x-auto">
               <table className="tbl min-w-[640px]">
                 <thead>
-                  <tr><th>Data</th><th>Ativo</th><th>Valor</th><th>Taxa (SOL)</th><th>Status</th><th>Transação</th></tr>
+                  <tr><th>Data</th><th>Tipo</th><th>Ativo</th><th>Valor</th><th>Taxa (SOL)</th><th>Status</th><th>Transação</th></tr>
                 </thead>
                 <tbody>
                   {withdrawals.map((w) => (
                     <tr key={w.id}>
                       <td>{fmtDateTime(w.requested_at)}</td>
+                      <td>{w.kind === "yield" ? "Rendimento" : "Saldo"}</td>
                       <td>{w.asset}</td>
                       <td className="font-mono">{n(w.amount)}</td>
                       <td className="font-mono">{w.fee != null ? n(w.fee).toFixed(6) : "—"}</td>

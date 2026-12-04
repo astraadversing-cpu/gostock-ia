@@ -39,6 +39,19 @@ export async function requestWithdrawal(_p: ActionState, form: FormData): Promis
   return { ok: true, message: "Saque reservado. O motor envia em até 20 s e só marca como concluído após finalização na rede." };
 }
 
+export async function requestYieldWithdrawal(_p: ActionState, form: FormData): Promise<ActionState> {
+  const { error, supabase } = await gate();
+  if (error) return { ok: false, message: error };
+  const amount = Number(String(form.get("amount") ?? "").replace(",", "."));
+  if (!Number.isFinite(amount) || amount <= 0) return { ok: false, message: "Valor inválido." };
+  const totp = await verifyFreshTotp(supabase, String(form.get("code") ?? ""));
+  if (totp) return { ok: false, message: totp };
+  const { error: e } = await supabase.rpc("request_yield_withdrawal", { p_amount: Math.floor(amount * 100) / 100 });
+  if (e) return { ok: false, message: rpcMessage(e.message) };
+  revalidatePath("/carteira");
+  return { ok: true, message: "Saque do rendimento reservado. O capital depositado continua operando. O motor envia em até 20 s." };
+}
+
 export async function convertSol(_p: ActionState, form: FormData): Promise<ActionState> {
   const { error, supabase } = await gate();
   if (error) return { ok: false, message: error };
