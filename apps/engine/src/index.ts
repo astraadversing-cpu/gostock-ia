@@ -5,8 +5,9 @@
 import { createClient } from "@supabase/supabase-js";
 import { HEARTBEAT_INTERVAL_MS, INTEGRATIONS, type IntegrationId, type WorkerInfo } from "@gostock/core";
 import { decideCommand, type CommandRow, type SettingsRow } from "./commands.ts";
+import { MarketCollector } from "./market.ts";
 
-const VERSION = "0.1.0";
+const VERSION = "0.2.0";
 const WORKER_ID = process.env.WORKER_ID ?? "engine-1";
 const COMMAND_POLL_MS = 2_000;
 
@@ -29,10 +30,12 @@ const supabase = createClient(requireEnv("SUPABASE_URL"), requireEnv("SUPABASE_S
 });
 
 const startedAt = new Date();
+const market = new MarketCollector(supabase, (level, msg, extra) => log(level, msg, extra));
 let lastError: string | null = null;
 let stopping = false;
 
 const modules: WorkerInfo["modules"] = {
+  market: true,
   hunter: false,
   risk: false,
   execution: false,
@@ -57,6 +60,12 @@ async function beat(status: string) {
     executing_orders: 0,
     protecting: false,
     last_error: lastError,
+    market: {
+      tracked: market.trackedCount,
+      known: market.knownCount,
+      last_snapshot_at: market.lastSnapshotAt,
+      last_discovery_at: market.lastDiscoveryAt,
+    },
   };
   const { error } = await supabase.from("worker_heartbeats").upsert({
     worker_id: WORKER_ID,
@@ -166,3 +175,9 @@ log("info", "GoStock.IA engine iniciando", { version: VERSION });
 await beat("starting");
 loop(() => beat("running"), HEARTBEAT_INTERVAL_MS, "heartbeat");
 loop(processCommands, COMMAND_POLL_MS, "commands");
+// Stage 3: market data (public sources only, no trading)
+loop(() => market.discover(), 60_000, "market.discover");
+setTimeout(() => loop(() => market.snapshot(), 60_000, "market.snapshot"), 15_000);
+setTimeout(() => loop(() => market.checkRisk(), 20_000, "market.risk"), 30_000);
+loop(() => market.flushSourceStats(), 30_000, "market.sources");
+setTimeout(() => loop(() => market.prune(), 3_600_000, "market.prune"), 120_000);

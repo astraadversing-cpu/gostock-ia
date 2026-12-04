@@ -53,6 +53,7 @@ export default function TerminalPage() {
           <Row k="Modo" v={data?.settings ? MODE_LABEL[data.settings.mode] : "—"} />
           <Row k="Novas entradas" v={data?.settings ? (data.settings.trading_enabled ? "liberadas" : "bloqueadas") : "—"} />
           <Row k="Dinheiro real" v={data?.settings?.real_trading_unlocked ? "desbloqueado" : "bloqueado"} />
+          <Row k="Coletor de mercado" v={hb?.info?.modules?.market ? `${hb.info.market?.tracked ?? 0} tokens · ${timeAgo(hb.info.market?.last_snapshot_at, now)}` : "não instalado"} />
           <Row k="Hunter" v={hb?.info?.modules?.hunter ? "instalado" : "não instalado (etapa 4)"} />
           <Row k="Execução" v={hb?.info?.modules?.execution ? "instalada" : "não instalada (etapa 6)"} />
         </dl>
@@ -75,8 +76,9 @@ export default function TerminalPage() {
           <ul className="space-y-2.5 text-[13px]">
             {INTEGRATIONS.map((i) => {
               const present = hb?.info?.integrations?.[i.id];
-              const label = !online ? "desconhecido · worker offline" : i.envVars.length === 0 ? `API pública · entra na etapa ${i.stage}` : present ? "credencial presente" : `pendente · falta ${i.envVars.join(", ")}`;
-              const tone = online && present && i.envVars.length > 0 ? "text-[#1fd17a]" : "text-muted";
+              const publicInUse = i.envVars.length === 0 && Boolean(hb?.info?.modules?.market);
+              const label = !online ? "desconhecido · worker offline" : i.envVars.length === 0 ? (publicInUse ? "API pública · em uso pelo coletor" : `API pública · entra na etapa ${i.stage}`) : present ? "credencial presente" : `pendente · falta ${i.envVars.join(", ")}`;
+              const tone = online && (publicInUse || (present && i.envVars.length > 0)) ? "text-[#1fd17a]" : "text-muted";
               return (
                 <li key={i.id} className="flex flex-col">
                   <span>{i.name}</span>

@@ -49,9 +49,10 @@ export interface WorkerInfo {
   executing_orders?: number;
   protecting?: boolean;
   last_error?: string | null;
+  market?: { tracked: number; known: number; last_snapshot_at: string | null; last_discovery_at: string | null };
 }
 
-export type EngineModule = "hunter" | "risk" | "execution" | "wallet" | "ai";
+export type EngineModule = "market" | "hunter" | "risk" | "execution" | "wallet" | "ai";
 
 export type IntegrationId =
   | "supabase"
@@ -147,3 +148,4 @@ export function validateNewPassword(pw: string): string | null {
   return null;
 }
 export * from "./prefs.ts";
+export * from "./market.ts";
