@@ -141,3 +141,32 @@ body {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Motion system */
+@keyframes core-burst { 0% { r: 30; opacity: 0.8; } 100% { r: 92; opacity: 0; } }
+@keyframes page-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes modal-in { from { opacity: 0; transform: translateY(12px) scale(0.98); } to { opacity: 1; transform: none; } }
+@keyframes value-flash { 0% { color: #5b95ff; } 100% { color: inherit; } }
+.core-burst { animation: core-burst 1.6s ease-out infinite; }
+.core-orbit-rev { animation: core-spin 22s linear infinite reverse; transform-origin: 100px 100px; }
+.page-enter { animation: page-in 0.28s ease-out both; }
+.modal-enter { animation: modal-in 0.22s ease-out both; }
+.value-flash { animation: value-flash 0.9s ease-out; }
+[data-motion="reduced"] .core-orbit,
+[data-motion="reduced"] .core-orbit-fast,
+[data-motion="reduced"] .core-orbit-rev { animation-duration: 40s; }
+[data-motion="reduced"] .core-burst,
+[data-motion="reduced"] .page-enter { animation: none; }
+[data-motion="off"] *, [data-motion="off"] *::before, [data-motion="off"] *::after { animation: none !important; transition: none !important; }
+
+.toggle { position: relative; width: 40px; height: 24px; border-radius: 999px; background: var(--color-line); transition: background 0.15s; flex-shrink: 0; }
+.toggle[aria-checked="true"] { background: var(--color-electric); }
+.toggle::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 999px; background: #fff; transition: transform 0.15s; }
+.toggle[aria-checked="true"]::after { transform: translateX(16px); }
+.seg { display: inline-flex; border: 1px solid var(--color-line); border-radius: 10px; padding: 2px; }
+.seg button { height: 32px; padding: 0 12px; border-radius: 8px; font-size: 13px; color: var(--color-muted); }
+.seg button[aria-pressed="true"] { background: var(--color-graphite-2); color: var(--color-ink); }
+.tbl { width: 100%; font-size: 13px; border-collapse: collapse; }
+.tbl th { text-align: left; font-weight: 500; color: var(--color-muted); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; padding: 8px 10px; border-bottom: 1px solid var(--color-line); }
+.tbl td { padding: 10px; border-bottom: 1px solid rgba(34, 40, 52, 0.6); vertical-align: top; }
+input[type="range"] { accent-color: var(--color-electric); }

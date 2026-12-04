@@ -1,0 +1,159 @@
+"use client";
+
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import {
+  cueForAlert,
+  deriveBotStatus,
+  deriveCoreState,
+  isWorkerOnline,
+  type BotStatus,
+  type CoreState,
+  type Heartbeat,
+  type SoundCategory,
+  type SoundCue,
+  type TradingMode,
+  type UiPrefs,
+} from "@gostock/core";
+import { sound } from "@/lib/sound";
+import { savePrefs } from "@/app/(app)/shell-actions";
+
+export interface AlertRow {
+  id: string;
+  level: "info" | "success" | "warning" | "critical";
+  type: string;
+  title: string;
+  body: string | null;
+  data: Record<string, unknown> | null;
+  created_at: string;
+  read_at: string | null;
+}
+
+export interface StatusPayload {
+  serverTime: string;
+  database: { ok: boolean; error?: string };
+  heartbeat: Heartbeat | null;
+  settings: { mode: TradingMode; trading_enabled: boolean; real_trading_unlocked: boolean } | null;
+  alerts: AlertRow[];
+  unreadAlerts: number;
+  commands: { id: string; type: string; status: string; result: { message?: string } | null; created_at: string }[];
+}
+
+interface Ctx {
+  data: StatusPayload | null;
+  connError: string | null;
+  now: number;
+  online: boolean;
+  status: BotStatus;
+  core: CoreState;
+  prefs: UiPrefs;
+  updatePrefs: (patch: Partial<UiPrefs>) => Promise<void>;
+  refresh: () => Promise<void>;
+  cue: (cue: SoundCue, category?: SoundCategory) => void;
+}
+
+const StatusContext = createContext<Ctx | null>(null);
+const POLL_MS = 5_000;
+
+export function useStatus() {
+  const c = useContext(StatusContext);
+  if (!c) throw new Error("useStatus fora do StatusProvider");
+  return c;
+}
+
+export function StatusProvider({ initialPrefs, children }: { initialPrefs: UiPrefs; children: React.ReactNode }) {
+  const [data, setData] = useState<StatusPayload | null>(null);
+  const [connError, setConnError] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const [prefs, setPrefs] = useState(initialPrefs);
+  const seen = useRef<Set<string> | null>(null);
+
+  useEffect(() => {
+    sound?.setPrefs(prefs.sound);
+    document.documentElement.dataset.motion = prefs.motion;
+  }, [prefs]);
+
+  // Browsers need a gesture before audio: if sound is on, the first tap anywhere re-enables it.
+  useEffect(() => {
+    if (!prefs.sound.enabled) return;
+    const unlock = () => void sound?.unlock();
+    window.addEventListener("pointerdown", unlock, { once: true });
+    return () => window.removeEventListener("pointerdown", unlock);
+  }, [prefs.sound.enabled]);
+
+  const announce = useCallback(
+    (alerts: AlertRow[]) => {
+      // First load: remember what exists without replaying old alerts.
+      if (!seen.current) {
+        seen.current = new Set(alerts.map((a) => a.id));
+        return;
+      }
+      const fresh = alerts.filter((a) => !seen.current!.has(a.id)).reverse();
+      for (const a of fresh) {
+        seen.current.add(a.id);
+        const { cue, category } = cueForAlert(a);
+        sound?.play(cue, category);
+        if (prefs.notifications.browser && "Notification" in window && Notification.permission === "granted" && document.visibilityState !== "visible") {
+          new Notification(`GoStock.IA · ${a.title}`, { body: a.body ?? "", tag: a.id, icon: "/icon.svg" });
+        }
+      }
+    },
+    [prefs.notifications.browser],
+  );
+
+  const refresh = useCallback(async () => {
+    try {
+      const r = await fetch("/api/status", { cache: "no-store" });
+      if (r.status === 401) {
+        window.location.href = "/login";
+        return;
+      }
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const payload = (await r.json()) as StatusPayload;
+      setData(payload);
+      setConnError(null);
+      announce(payload.alerts);
+    } catch (e) {
+      setConnError((e as Error).message);
+    } finally {
+      setNow(Date.now());
+    }
+  }, [announce]);
+
+  useEffect(() => {
+    void refresh();
+    const t = setInterval(refresh, POLL_MS);
+    const onVis = () => document.visibilityState === "visible" && void refresh();
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [refresh]);
+
+  const updatePrefs = useCallback(async (patch: Partial<UiPrefs>) => {
+    setPrefs((p) => ({ ...p, ...patch }));
+    const r = await savePrefs(patch);
+    if (r.ok && r.prefs) setPrefs(r.prefs);
+  }, []);
+
+  const value = useMemo<Ctx>(() => {
+    const hb = data?.heartbeat ?? null;
+    const online = isWorkerOnline(hb, now);
+    const status = deriveBotStatus(hb, data?.settings?.trading_enabled ?? false, now);
+    const core = deriveCoreState(status, online && Boolean(hb?.info?.last_error));
+    return {
+      data,
+      connError,
+      now,
+      online,
+      status,
+      core,
+      prefs,
+      updatePrefs,
+      refresh,
+      cue: (c, cat = "ui") => sound?.play(c, cat),
+    };
+  }, [data, connError, now, prefs, updatePrefs, refresh]);
+
+  return <StatusContext.Provider value={value}>{children}</StatusContext.Provider>;
+}

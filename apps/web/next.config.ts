@@ -31,7 +31,7 @@ const nextConfig: NextConfig = {
   transpilePackages: ["@gostock/core"],
   poweredByHeader: false,
   experimental: {
-    serverActions: { bodySizeLimit: "1mb" },
+    serverActions: { bodySizeLimit: "6mb" },
   },
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];

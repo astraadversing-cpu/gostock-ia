@@ -146,3 +146,4 @@ export function validateNewPassword(pw: string): string | null {
   if (!/[^A-Za-z0-9]/.test(pw)) return "Inclua pelo menos um símbolo.";
   return null;
 }
+export * from "./prefs.ts";

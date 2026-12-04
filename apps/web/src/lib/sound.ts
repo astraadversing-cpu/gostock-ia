@@ -1,0 +1,163 @@
+"use client";
+
+import type { SoundCategory, SoundCue, UiPrefs } from "@gostock/core";
+
+// All sounds are synthesized with the Web Audio API: no third-party audio files,
+// nothing plays until the owner turns sound on with a click (browser autoplay rules).
+
+type Note = { f: number; t: number; d: number; type?: OscillatorType; g?: number; to?: number };
+
+const CUES: Record<SoundCue, Note[]> = {
+  tap: [{ f: 1900, t: 0, d: 0.03, type: "sine", g: 0.15 }],
+  nav: [{ f: 620, to: 880, t: 0, d: 0.08, type: "sine", g: 0.12 }],
+  confirm: [
+    { f: 880, t: 0, d: 0.07, g: 0.18 },
+    { f: 1320, t: 0.07, d: 0.12, g: 0.16 },
+  ],
+  deposit: [
+    { f: 523.25, t: 0, d: 0.14, type: "triangle", g: 0.2 },
+    { f: 659.25, t: 0.09, d: 0.14, type: "triangle", g: 0.2 },
+    { f: 783.99, t: 0.18, d: 0.35, type: "triangle", g: 0.2 },
+  ],
+  withdraw: [
+    { f: 783.99, t: 0, d: 0.12, type: "triangle", g: 0.18 },
+    { f: 659.25, t: 0.1, d: 0.25, type: "triangle", g: 0.16 },
+  ],
+  buy: [
+    { f: 380, to: 1150, t: 0, d: 0.18, type: "sine", g: 0.16 },
+    { f: 1568, t: 0.18, d: 0.12, g: 0.12 },
+  ],
+  sell: [
+    { f: 1150, to: 480, t: 0, d: 0.2, type: "sine", g: 0.15 },
+    { f: 784, t: 0.2, d: 0.12, g: 0.1 },
+  ],
+  profit_small: [
+    { f: 1318.5, t: 0, d: 0.6, g: 0.2 },
+    { f: 2637, t: 0, d: 0.35, g: 0.05 },
+    { f: 1760, t: 0.08, d: 0.5, g: 0.12 },
+  ],
+  profit_big: [
+    { f: 1318.5, t: 0, d: 0.7, g: 0.18 },
+    { f: 1661.2, t: 0.08, d: 0.7, g: 0.16 },
+    { f: 1975.5, t: 0.16, d: 0.9, g: 0.15 },
+    { f: 2637, t: 0.24, d: 0.9, g: 0.06 },
+  ],
+  loss: [
+    { f: 233, to: 196, t: 0, d: 0.35, type: "triangle", g: 0.14 },
+  ],
+  opportunity: [
+    { f: 1046.5, t: 0, d: 0.08, g: 0.14 },
+    { f: 1568, t: 0.1, d: 0.14, g: 0.14 },
+  ],
+  risk: [
+    { f: 440, t: 0, d: 0.14, type: "square", g: 0.06 },
+    { f: 440, t: 0.22, d: 0.14, type: "square", g: 0.06 },
+  ],
+  bot_start: [
+    { f: 392, t: 0, d: 0.5, type: "triangle", g: 0.1 },
+    { f: 587.3, t: 0.06, d: 0.5, type: "triangle", g: 0.1 },
+    { f: 784, t: 0.12, d: 0.6, type: "triangle", g: 0.1 },
+  ],
+  bot_stop: [
+    { f: 659.25, t: 0, d: 0.16, type: "triangle", g: 0.14 },
+    { f: 440, t: 0.16, d: 0.4, type: "triangle", g: 0.14 },
+  ],
+};
+
+class SoundEngine {
+  private ctx: AudioContext | null = null;
+  private master: GainNode | null = null;
+  private ambientNodes: AudioNode[] = [];
+  private prefs: UiPrefs["sound"] | null = null;
+
+  get unlocked() {
+    return this.ctx?.state === "running";
+  }
+
+  /** Must be called from a click/tap handler. */
+  async unlock() {
+    if (!this.ctx) {
+      const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!Ctx) return false;
+      this.ctx = new Ctx();
+      this.master = this.ctx.createGain();
+      this.master.connect(this.ctx.destination);
+    }
+    if (this.ctx.state !== "running") await this.ctx.resume().catch(() => {});
+    this.apply();
+    return this.unlocked;
+  }
+
+  setPrefs(p: UiPrefs["sound"]) {
+    this.prefs = p;
+    this.apply();
+  }
+
+  private apply() {
+    if (!this.ctx || !this.master || !this.prefs) return;
+    this.master.gain.setTargetAtTime(this.prefs.enabled ? this.prefs.volume : 0, this.ctx.currentTime, 0.05);
+    if (this.prefs.enabled && this.prefs.ambient && this.unlocked) this.startAmbient();
+    else this.stopAmbient();
+  }
+
+  play(cue: SoundCue, category: SoundCategory) {
+    if (!this.ctx || !this.master || !this.prefs?.enabled || !this.prefs.categories[category] || !this.unlocked) return;
+    const now = this.ctx.currentTime + 0.01;
+    for (const n of CUES[cue]) {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = n.type ?? "sine";
+      osc.frequency.setValueAtTime(n.f, now + n.t);
+      if (n.to) osc.frequency.exponentialRampToValueAtTime(n.to, now + n.t + n.d);
+      const peak = n.g ?? 0.15;
+      g.gain.setValueAtTime(0.0001, now + n.t);
+      g.gain.exponentialRampToValueAtTime(peak, now + n.t + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + n.t + n.d);
+      osc.connect(g).connect(this.master);
+      osc.start(now + n.t);
+      osc.stop(now + n.t + n.d + 0.05);
+    }
+  }
+
+  private startAmbient() {
+    if (!this.ctx || !this.master || this.ambientNodes.length) return;
+    const ctx = this.ctx;
+    const out = ctx.createGain();
+    out.gain.value = 0.035;
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.value = 420;
+    filter.Q.value = 0.7;
+    const lfo = ctx.createOscillator();
+    const lfoGain = ctx.createGain();
+    lfo.frequency.value = 0.05;
+    lfoGain.gain.value = 160;
+    lfo.connect(lfoGain).connect(filter.frequency);
+    const a = ctx.createOscillator();
+    const b = ctx.createOscillator();
+    const c = ctx.createOscillator();
+    a.frequency.value = 55;
+    b.frequency.value = 82.6;
+    c.frequency.value = 110.3;
+    a.type = b.type = "sine";
+    c.type = "triangle";
+    const cg = ctx.createGain();
+    cg.gain.value = 0.25;
+    a.connect(filter);
+    b.connect(filter);
+    c.connect(cg).connect(filter);
+    filter.connect(out).connect(this.master);
+    for (const o of [a, b, c, lfo]) o.start();
+    this.ambientNodes = [a, b, c, lfo, out];
+  }
+
+  private stopAmbient() {
+    for (const n of this.ambientNodes) {
+      if (n instanceof OscillatorNode) n.stop();
+      n.disconnect();
+    }
+    this.ambientNodes = [];
+  }
+}
+
+export const sound = typeof window !== "undefined" ? new SoundEngine() : (null as unknown as SoundEngine);
