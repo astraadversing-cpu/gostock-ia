@@ -36,6 +36,19 @@ export interface StatusPayload {
   alerts: AlertRow[];
   unreadAlerts: number;
   commands: { id: string; type: string; status: string; result: { message?: string } | null; created_at: string }[];
+  approvals?: Approval[];
+}
+
+export interface Approval {
+  id: string;
+  mint: string;
+  symbol: string | null;
+  sizeUsd: number;
+  score: number | null;
+  roundTripCost: number | null;
+  reason: string | null;
+  aiThesis: string | null;
+  expiresAt: string;
 }
 
 interface Ctx {

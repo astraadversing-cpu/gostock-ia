@@ -1,6 +1,7 @@
-// TITAN Core — Stage 4 (paper trading).
+// TITAN Core — paper (Stage 4) and real execution (Stage 6).
 // Hunter proposes, Market Intelligence (AI) may argue against, Risk Guardian may veto, Core decides.
-// Every vote is written to agent_events. Fills use real Jupiter quotes; nothing here signs or moves money.
+// Every vote is written to agent_events. Paper fills use real Jupiter quotes. Real fills come from
+// finalized on-chain transactions signed by the Executor; the AI never touches keys or funds.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
@@ -18,13 +19,40 @@ import {
   type TokenState,
 } from "@gostock/core";
 import { Analyst } from "./ai.ts";
-import { Jupiter, fractionOf } from "./jupiter.ts";
+import { Jupiter, USDC_MINT, fractionOf } from "./jupiter.ts";
+import type { Executor, SwapFill } from "./executor.ts";
+import type { WalletService } from "./wallet.ts";
 
 type Log = (level: "info" | "warn" | "error", msg: string, extra?: Record<string, unknown>) => void;
 
 const PAPER_FEE_PER_SWAP_USD = 0.02; // estimated network + priority fee per swap (quotes exclude it)
 const RECORD_MIN_SCORE = 50; // below this an analysis is counted, not stored
 const MAX_QUOTED_PER_CYCLE = 3;
+/** Hard cap per real trade in this phase, regardless of settings. */
+export const REAL_MAX_TRADE_USD = 10;
+/** SOL kept available for network fees; below it no new real entries. */
+const MIN_SOL_FOR_FEES = 0.015;
+const APPROVAL_WINDOW_MS = 90_000;
+const MAX_EXIT_FAILURES = 5;
+
+type RealMode = "assisted" | "autonomous";
+interface EntryPlan {
+  mint: string;
+  symbol: string | null;
+  sizeUsd: number;
+  score: number;
+  stopDistance: number;
+  liquidityUsd: number | null;
+  volumeM5: number | null;
+  riskLevel: TokenState["riskLevel"];
+  priceUsd: number | null;
+  reason: string;
+  aiThesis: string | null;
+  opportunityId: string | null;
+  quotedTokenAtomic: string;
+  quotedSellUsd: number;
+  roundTripCost: number;
+}
 
 export interface HunterStats {
   analyzed: number;
@@ -33,19 +61,27 @@ export interface HunterStats {
   enteredToday: number;
   lastCycleAt: string | null;
   lastCycleMs: number | null;
+  /** Why real entries are currently blocked (null = not blocked or paper mode). */
+  blocked: string | null;
 }
 
 export class Titan {
-  stats: HunterStats = { analyzed: 0, recorded: 0, strong: 0, enteredToday: 0, lastCycleAt: null, lastCycleMs: null };
+  stats: HunterStats = { analyzed: 0, recorded: 0, strong: 0, enteredToday: 0, lastCycleAt: null, lastCycleMs: null, blocked: null };
   openPositions = 0;
+  executing = 0;
   private peakEquity = 0;
+  private peakRealEquity = 0;
   private ownerId: string | null = null;
+  private busyPositions = new Set<string>();
+  private exitFailures = new Map<string, number>();
 
   constructor(
     private readonly db: SupabaseClient,
     private readonly jupiter: Jupiter,
     private readonly ai: Analyst,
     private readonly log: Log,
+    private readonly exec: Executor | null = null,
+    private readonly wallet: WalletService | null = null,
   ) {}
 
   private async owner() {
@@ -116,10 +152,22 @@ export class Titan {
   // ------------------------------------------------------------------ hunt
   async hunt() {
     const started = Date.now();
+    await this.expireApprovals();
     const s = await this.settings();
-    if (!s || !s.trading_enabled || s.mode !== "paper") return;
-    const limits = this.limits(s);
-    const portfolio = await this.portfolio(Number(s.paper_capital_usd));
+    if (!s || !s.trading_enabled) return;
+    const real = s.mode !== "paper";
+    let limits = this.limits(s);
+    let portfolio: PortfolioState;
+    if (real) {
+      const block = await this.realBlock(s);
+      await this.noteBlock(block);
+      if (block) return;
+      limits = { ...limits, maxPerTradeUsd: Math.min(limits.maxPerTradeUsd, REAL_MAX_TRADE_USD) };
+      portfolio = await this.realPortfolio();
+    } else {
+      this.stats.blocked = null;
+      portfolio = await this.portfolio(Number(s.paper_capital_usd));
+    }
     const now = Date.now();
 
     const { data: tokens } = await this.db
@@ -256,7 +304,29 @@ export class Titan {
       await this.event("titan_core", "decision", a.row.symbol, { mint: a.t.mint, decision, reasons, score: finalScore });
 
       if (decision === "entered" && rt) {
-        await this.openPaper(a, rt, sizeUsd, stopDistance, finalScore, opp?.id as string | undefined, aiView?.thesis ?? null);
+        if (!real) {
+          await this.openPaper(a, rt, sizeUsd, stopDistance, finalScore, opp?.id as string | undefined, aiView?.thesis ?? null);
+        } else {
+          const plan: EntryPlan = {
+            mint: a.t.mint,
+            symbol: (a.row.symbol as string) ?? null,
+            sizeUsd,
+            score: finalScore,
+            stopDistance,
+            liquidityUsd: a.f.liquidityUsd,
+            volumeM5: a.t.volumeM5,
+            riskLevel: a.t.riskLevel,
+            priceUsd: a.t.priceUsd,
+            reason: entryReason(finalScore, a.f, rt.cost),
+            aiThesis: aiView?.thesis ?? null,
+            opportunityId: (opp?.id as string) ?? null,
+            quotedTokenAtomic: rt.tokenAtomic,
+            quotedSellUsd: rt.sellUsd,
+            roundTripCost: rt.cost,
+          };
+          if (s.mode === "assisted") await this.requestApproval(plan);
+          else await this.openReal(plan, "autonomous", null);
+        }
         portfolio.openMints.add(a.t.mint);
         portfolio.openPositions++;
         portfolio.openCostUsd += sizeUsd;
@@ -277,7 +347,7 @@ export class Titan {
     aiThesis: string | null,
   ) {
     const owner = await this.owner();
-    const reason = `score ${score}; momentum 1h ${fmtPct(a.f.h1)}, 5m ${fmtPct(a.f.m5)}; compras ${a.f.buyRatio != null ? Math.round(a.f.buyRatio * 100) : "?"}%; custo ida e volta ${(rt.cost * 100).toFixed(1)}%`;
+    const reason = entryReason(score, a.f, rt.cost);
     const { data: pos, error } = await this.db
       .from("positions")
       .insert({
@@ -337,7 +407,8 @@ export class Titan {
   // ------------------------------------------------------------------ manage
   /** Runs even with the bot stopped: STOP blocks new entries, never protection of open positions. */
   async manage() {
-    const { data: positions } = await this.db.from("positions").select("*").eq("mode", "paper").eq("status", "open");
+    await this.expireApprovals();
+    const { data: positions } = await this.db.from("positions").select("*").eq("status", "open");
     this.openPositions = positions?.length ?? 0;
     if (!positions?.length) return;
     const { data: tokens } = await this.db
@@ -350,6 +421,9 @@ export class Titan {
     for (const p of positions) {
       const t = tokenBy.get(p.mint as string);
       if (!t) continue;
+      const isReal = p.mode !== "paper";
+      if (isReal && (!this.exec || !this.wallet?.ready)) continue;
+      if (this.busyPositions.has(p.id as string)) continue;
       let value: number;
       try {
         value = (await this.jupiter.sellValueUsd(p.mint as string, toAtomic(p.qty))).usd;
@@ -383,7 +457,9 @@ export class Titan {
         })
         .eq("id", p.id);
       if (d.action === "hold") continue;
-      await this.sellPaper(p, t, d.action === "exit" ? 1 : d.fraction, d.reason);
+      const fraction = d.action === "exit" ? 1 : d.fraction;
+      if (isReal) await this.sellReal({ ...p, last_value_usd: value, peak_value_usd: open.peakValueUsd }, t, fraction, d.reason);
+      else await this.sellPaper(p, t, fraction, d.reason);
     }
   }
 
@@ -461,6 +537,462 @@ export class Titan {
         });
     }
   }
+  // ------------------------------------------------------------------ real mode
+  /** Null when real entries may proceed; otherwise the human-readable reason. */
+  private async realBlock(s: Record<string, unknown>): Promise<string | null> {
+    if (!s.real_trading_unlocked) return "dinheiro real não desbloqueado";
+    if (!this.exec || !this.wallet) return "módulo de execução indisponível";
+    if (!this.wallet.ready) return "carteira de trading indisponível (chave mestra)";
+    if (this.wallet.reconciled !== true) return "aguardando reconciliação da carteira";
+    const l = await this.wallet.ledger();
+    if ((l["available:SOL"] ?? 0) < MIN_SOL_FOR_FEES) return `menos de ${MIN_SOL_FOR_FEES} SOL disponível para taxas de rede`;
+    return null;
+  }
+
+  private async noteBlock(reason: string | null) {
+    if (reason !== this.stats.blocked && reason) {
+      await this.alert("warning", "CAPITAL_PROTECTION", "ENTRADAS REAIS EM ESPERA", `O bot está ligado em modo real, mas não abrirá posições: ${reason}.`, { reason });
+      this.log("warn", "entradas reais bloqueadas", { reason });
+    }
+    this.stats.blocked = reason;
+  }
+
+  async realPortfolio(): Promise<PortfolioState> {
+    const l = await this.wallet!.ledger();
+    const [{ data: open }, { data: today }, { data: pending }] = await Promise.all([
+      this.db.from("positions").select("mint,cost_basis_usd,last_value_usd").neq("mode", "paper").in("status", ["open", "closing", "exit_stuck"]),
+      this.db.from("orders").select("realized_pnl_usd").neq("mode", "paper").eq("side", "sell").eq("status", "finalized").gte("created_at", startOfDayBrt().toISOString()),
+      this.db.from("orders").select("mint,amount_in").eq("status", "awaiting_approval").gt("approval_expires_at", new Date().toISOString()),
+    ]);
+    const pendingUsd = (pending ?? []).reduce((a, r) => a + Number(r.amount_in), 0);
+    const available = (l["available:USDC"] ?? 0) - pendingUsd;
+    const openCost = (open ?? []).reduce((a, r) => a + Number(r.cost_basis_usd ?? 0), 0) + pendingUsd;
+    const openValue = (open ?? []).reduce((a, r) => a + Number(r.last_value_usd ?? r.cost_basis_usd ?? 0), 0);
+    const equity = (l["available:USDC"] ?? 0) + openValue;
+    this.peakRealEquity = Math.max(this.peakRealEquity || equity, equity);
+    return {
+      equityUsd: equity,
+      availableUsd: available,
+      openCostUsd: openCost,
+      openPositions: (open?.length ?? 0) + (pending?.length ?? 0),
+      openMints: new Set([...(open ?? []).map((o) => o.mint as string), ...(pending ?? []).map((o) => o.mint as string)]),
+      realizedTodayUsd: (today ?? []).reduce((a, r) => a + Number(r.realized_pnl_usd ?? 0), 0),
+      peakEquityUsd: this.peakRealEquity,
+    };
+  }
+
+  private async expireApprovals() {
+    const { data } = await this.db
+      .from("orders")
+      .update({ status: "cancelled", error: "aprovação expirou (90 s)" })
+      .eq("status", "awaiting_approval")
+      .lt("approval_expires_at", new Date().toISOString())
+      .select("id,quote");
+    for (const o of data ?? []) {
+      const oppId = (o.quote as Record<string, unknown> | null)?.opportunity_id;
+      if (oppId) await this.db.from("opportunities").update({ decision: "expired" }).eq("id", oppId);
+    }
+  }
+
+  /** Assisted mode: the entry waits for the owner's approval in the terminal. */
+  private async requestApproval(plan: EntryPlan) {
+    const owner = await this.owner();
+    const expires = new Date(Date.now() + APPROVAL_WINDOW_MS);
+    const { data: order, error } = await this.db
+      .from("orders")
+      .insert({
+        user_id: owner,
+        idempotency_key: `approval-${plan.opportunityId ?? crypto.randomUUID()}`,
+        mode: "assisted",
+        side: "buy",
+        mint: plan.mint,
+        amount_in: plan.sizeUsd,
+        expected_out: plan.quotedTokenAtomic,
+        status: "awaiting_approval",
+        approval_expires_at: expires.toISOString(),
+        reason: plan.reason,
+        quote: { ...plan, kind: "entry_plan" },
+      })
+      .select("id")
+      .single();
+    if (error || !order) {
+      this.log("error", "falha ao criar pedido de aprovação", { error: error?.message });
+      return;
+    }
+    await this.alert("info", "APPROVAL_REQUIRED", "APROVAÇÃO NECESSÁRIA", `${plan.symbol ?? plan.mint.slice(0, 6)}: compra de US$ ${plan.sizeUsd.toFixed(2)} (score ${plan.score}). Aprove em até 90 s na tela Operações.`, {
+      order_id: order.id,
+      mint: plan.mint,
+      size_usd: plan.sizeUsd,
+    });
+    await this.event("titan_core", "approval.requested", plan.symbol, { order_id: order.id, size_usd: plan.sizeUsd });
+  }
+
+  /** APPROVE_ORDER: re-checks everything with fresh data before spending. */
+  async approve(orderId: string): Promise<{ ok: boolean; message: string }> {
+    const { data: o } = await this.db.from("orders").select("*").eq("id", orderId).single();
+    if (!o || o.status !== "awaiting_approval") return { ok: false, message: "ordem não está aguardando aprovação" };
+    if (Date.parse(o.approval_expires_at as string) < Date.now()) return { ok: false, message: "aprovação expirada" };
+    const s = await this.settings();
+    if (!s?.trading_enabled || s.mode === "paper") {
+      await this.db.from("orders").update({ status: "cancelled", error: "bot parado ou modo alterado" }).eq("id", orderId);
+      return { ok: false, message: "bot parado ou fora do modo real" };
+    }
+    const block = await this.realBlock(s);
+    if (block) return { ok: false, message: `bloqueado: ${block}` };
+    const plan = o.quote as unknown as EntryPlan;
+    const { data: tok } = await this.db
+      .from("tokens")
+      .select("mint,symbol,price_usd,liquidity_usd,volume_m5,volume_h1,buys_m5,sells_m5,change_m5,change_h1,market_cap_usd,snapshot_at,risk_level,risk_checked_at")
+      .eq("mint", plan.mint)
+      .single();
+    const t = tok ? toState(tok) : null;
+    if (!t || t.riskLevel === "danger" || !t.snapshotAt || Date.now() - Date.parse(t.snapshotAt) > 150_000) {
+      await this.db.from("orders").update({ status: "cancelled", error: "condições mudaram (risco ou dados desatualizados)" }).eq("id", orderId);
+      return { ok: false, message: "condições mudaram desde a proposta" };
+    }
+    let rt;
+    try {
+      rt = await this.jupiter.roundTrip(plan.mint, plan.sizeUsd);
+    } catch (e) {
+      return { ok: false, message: `sem cotação: ${(e as Error).message}` };
+    }
+    const post = postQuoteVetoes(rt.cost, this.limits(s));
+    if (post.length) {
+      await this.db.from("orders").update({ status: "cancelled", error: post.join("; ") }).eq("id", orderId);
+      return { ok: false, message: post.join("; ") };
+    }
+    // Claim the approval so a double click cannot buy twice.
+    const { data: claimed } = await this.db.from("orders").update({ status: "pending" }).eq("id", orderId).eq("status", "awaiting_approval").select("id");
+    if (!claimed?.length) return { ok: false, message: "ordem já processada" };
+    await this.openReal({ ...plan, quotedTokenAtomic: rt.tokenAtomic, quotedSellUsd: rt.sellUsd, roundTripCost: rt.cost, liquidityUsd: t.liquidityUsd ?? plan.liquidityUsd }, "assisted", orderId);
+    return { ok: true, message: "compra enviada" };
+  }
+
+  async reject(orderId: string): Promise<{ ok: boolean; message: string }> {
+    const { data } = await this.db.from("orders").update({ status: "cancelled", error: "rejeitada pelo dono" }).eq("id", orderId).eq("status", "awaiting_approval").select("quote");
+    if (!data?.length) return { ok: false, message: "ordem não estava aguardando aprovação" };
+    const oppId = (data[0]!.quote as Record<string, unknown> | null)?.opportunity_id;
+    if (oppId) await this.db.from("opportunities").update({ decision: "rejected", reasons: ["rejeitada pelo dono"] }).eq("id", oppId);
+    return { ok: true, message: "entrada rejeitada" };
+  }
+
+  private async openReal(plan: EntryPlan, mode: RealMode, approvedOrderId: string | null) {
+    const owner = await this.owner();
+    const wallet = this.wallet!;
+    const l = await wallet.ledger();
+    if ((l["available:USDC"] ?? 0) < plan.sizeUsd) {
+      if (approvedOrderId) await this.db.from("orders").update({ status: "failed", error: "saldo USDC insuficiente" }).eq("id", approvedOrderId);
+      return;
+    }
+    let orderId = approvedOrderId;
+    if (!orderId) {
+      const { data, error } = await this.db
+        .from("orders")
+        .insert({
+          user_id: owner,
+          idempotency_key: `real-buy-${plan.opportunityId ?? crypto.randomUUID()}`,
+          mode,
+          side: "buy",
+          mint: plan.mint,
+          amount_in: plan.sizeUsd,
+          expected_out: plan.quotedTokenAtomic,
+          status: "pending",
+          reason: plan.reason,
+        })
+        .select("id")
+        .single();
+      if (error || !data) {
+        this.log("error", "falha ao registrar ordem real", { error: error?.message });
+        return;
+      }
+      orderId = data.id as string;
+    }
+
+    this.executing++;
+    let fill: SwapFill;
+    try {
+      fill = await this.exec!.swap(USDC_MINT, plan.mint, String(Math.round(plan.sizeUsd * 1e6)), async (sig, meta) => {
+        await this.db.from("orders").update({ status: "submitted", signature: sig, quote: { ...meta, plan }, attempts: 1 }).eq("id", orderId);
+      });
+    } finally {
+      this.executing--;
+    }
+    await this.settleFees(fill, orderId!);
+    const feeUsd = this.feeUsd(fill);
+
+    if (!fill.ok) {
+      const spent = Number(fill.inputSpent) / 1e6;
+      if (spent > 0) {
+        // Input consumed without tokens received: recorded as a loss so the books still match the chain.
+        await wallet.postLedger([{ account: "available", asset: "USDC", amount: -spent }, { account: "fees", asset: "USDC", amount: spent }], "order", orderId!, "compra sem tokens recebidos");
+      }
+      await this.db.from("orders").update({ status: "failed", error: fill.error, fee_sol: -fill.solDelta, fee_usd: feeUsd }).eq("id", orderId);
+      await this.alert("warning", "EXECUTION_FAILED", "COMPRA NÃO EXECUTADA", `${plan.symbol ?? plan.mint.slice(0, 6)}: ${fill.error ?? "falha"}. Nenhuma posição aberta.`, { order_id: orderId, signature: fill.signature });
+      await this.event("execution", "order.failed", plan.symbol, { order_id: orderId, error: fill.error });
+      return;
+    }
+
+    const spent = Number(fill.inputSpent) / 1e6;
+    await wallet.postLedger(
+      [
+        { account: "available", asset: "USDC", amount: -spent },
+        { account: "positions", asset: "USDC", amount: spent },
+      ],
+      "order",
+      orderId!,
+      `compra ${plan.symbol ?? plan.mint.slice(0, 6)}`,
+    );
+    const estValue = plan.quotedSellUsd * (spent / plan.sizeUsd);
+    const { data: pos, error } = await this.db
+      .from("positions")
+      .insert({
+        user_id: owner,
+        mode,
+        mint: plan.mint,
+        symbol: plan.symbol,
+        status: "open",
+        qty: fill.outputReceived.toString(),
+        avg_entry_usd: plan.priceUsd,
+        cost_usd: spent,
+        cost_basis_usd: spent,
+        fees_usd: feeUsd ?? 0,
+        realized_pnl_usd: -(feeUsd ?? 0),
+        entry_score: plan.score,
+        entry_liquidity_usd: plan.liquidityUsd,
+        stop_distance: plan.stopDistance,
+        last_value_usd: estValue,
+        peak_value_usd: estValue,
+        trough_value_usd: estValue,
+        peak_volume_m5: plan.volumeM5,
+        entry_risk_level: plan.riskLevel,
+        entry_reason: plan.aiThesis ? `${plan.reason}. IA: ${plan.aiThesis.slice(0, 200)}` : plan.reason,
+        opportunity_id: plan.opportunityId,
+        last_check_at: new Date().toISOString(),
+      })
+      .select("id")
+      .single();
+    if (error || !pos) this.log("error", "compra executada mas posição não gravada", { error: error?.message, signature: fill.signature });
+    await this.db
+      .from("orders")
+      .update({ status: "finalized", position_id: pos?.id ?? null, actual_out: fill.outputReceived.toString(), fee_sol: -fill.solDelta, fee_usd: feeUsd, finalized_at: new Date().toISOString() })
+      .eq("id", orderId);
+    this.stats.enteredToday++;
+    await this.alert("success", "BUY_EXECUTED", "COMPRA EXECUTADA", `${plan.symbol ?? plan.mint.slice(0, 6)}: US$ ${spent.toFixed(2)} em USDC, confirmada on-chain. ${plan.reason}.`, {
+      mode,
+      mint: plan.mint,
+      size_usd: spent,
+      signature: fill.signature,
+    });
+    await this.event("execution", "order.finalized", plan.symbol, { order_id: orderId, side: "buy", spent_usd: spent, signature: fill.signature });
+    this.log("info", "compra real executada", { symbol: plan.symbol, spent, signature: fill.signature });
+  }
+
+  private feeUsd(fill: SwapFill): number | null {
+    if (!fill.landed) return null;
+    const sol = this.wallet?.solUsd;
+    return sol != null ? Math.max(0, -fill.solDelta) * sol : null;
+  }
+
+  private async settleFees(fill: SwapFill, orderId: string) {
+    if (fill.landed && fill.solDelta !== 0) await this.wallet!.postLedger(this.wallet!.solFeeEntries(fill.solDelta), "order_fee", orderId, "taxa de rede");
+  }
+
+  private async sellReal(p: Record<string, unknown>, t: TokenState, fraction: number, reason: string) {
+    const id = p.id as string;
+    if (this.busyPositions.has(id)) return;
+    this.busyPositions.add(id);
+    this.executing++;
+    try {
+      const owner = await this.owner();
+      const wallet = this.wallet!;
+      let qty = toAtomic(p.qty);
+      // Never try to sell more than the wallet really holds (transfer-fee tokens, dust).
+      const held = (await wallet.rpc.tokenAccounts(wallet.address!, t.mint).catch(() => null))?.reduce((a, acc) => a + BigInt(acc.amount), 0n);
+      if (held != null && held < BigInt(qty)) qty = held.toString();
+      const full = fraction >= 1;
+      const sellQty = full ? qty : fractionOf(qty, fraction);
+      if (sellQty === "0") {
+        this.log("warn", "posição real sem tokens na carteira", { symbol: p.symbol, mint: t.mint });
+        return;
+      }
+      const { data: order } = await this.db
+        .from("orders")
+        .insert({
+          user_id: owner,
+          position_id: id,
+          idempotency_key: `real-sell-${id}-${Date.now()}`,
+          mode: p.mode,
+          side: "sell",
+          mint: t.mint,
+          amount_in: sellQty,
+          status: "pending",
+          reason,
+        })
+        .select("id")
+        .single();
+      if (!order) return;
+      await this.db.from("positions").update({ status: "closing" }).eq("id", id);
+      const fill = await this.exec!.swap(t.mint, USDC_MINT, sellQty, async (sig, meta) => {
+        await this.db.from("orders").update({ status: "submitted", signature: sig, quote: meta, attempts: 1 }).eq("id", order.id);
+      });
+      await this.settleFees(fill, order.id as string);
+      const feeUsd = this.feeUsd(fill);
+
+      if (!fill.ok) {
+        const fails = (this.exitFailures.get(id) ?? 0) + 1;
+        this.exitFailures.set(id, fails);
+        const stuck = fails >= MAX_EXIT_FAILURES;
+        await this.db.from("orders").update({ status: "failed", error: fill.error, fee_sol: fill.landed ? -fill.solDelta : null, fee_usd: feeUsd }).eq("id", order.id);
+        await this.db.from("positions").update({ status: stuck ? "exit_stuck" : "open" }).eq("id", id);
+        if (fails === 1 || stuck) {
+          await this.alert(stuck ? "critical" : "warning", "EXECUTION_FAILED", stuck ? "SAÍDA TRAVADA" : "VENDA NÃO EXECUTADA", `${p.symbol ?? t.mint.slice(0, 6)}: ${fill.error ?? "falha"}.${stuck ? " Após 5 tentativas a posição foi marcada para revisão manual." : " Nova tentativa no próximo ciclo."}`, { position_id: id });
+        }
+        return;
+      }
+      this.exitFailures.delete(id);
+
+      const got = Number(fill.outputReceived) / 1e6;
+      const soldAtomic = fill.inputSpent > 0n ? fill.inputSpent : BigInt(sellQty);
+      const remaining = BigInt(qty) - soldAtomic > 0n ? BigInt(qty) - soldAtomic : 0n;
+      const closed = remaining === 0n;
+      const basisSold = closed ? Number(p.cost_basis_usd) : Number(p.cost_basis_usd) * (Number(soldAtomic) / Number(qty));
+      const gross = got - basisSold;
+      await wallet.postLedger(
+        [
+          { account: "available", asset: "USDC", amount: got },
+          { account: "positions", asset: "USDC", amount: -basisSold },
+          { account: "realized_pnl", asset: "USDC", amount: -gross },
+        ],
+        "order",
+        order.id as string,
+        `venda ${p.symbol ?? t.mint.slice(0, 6)}`,
+      );
+      const realized = gross - (feeUsd ?? 0);
+      const totalRealized = Number(p.realized_pnl_usd ?? 0) + realized;
+      await this.db
+        .from("orders")
+        .update({ status: "finalized", actual_out: got, expected_out: got, fee_sol: -fill.solDelta, fee_usd: feeUsd, realized_pnl_usd: realized, finalized_at: new Date().toISOString() })
+        .eq("id", order.id);
+      const kept = Number(remaining) / Number(qty);
+      await this.db
+        .from("positions")
+        .update({
+          qty: remaining.toString(),
+          cost_basis_usd: closed ? 0 : Number(p.cost_basis_usd) - basisSold,
+          realized_pnl_usd: totalRealized,
+          fees_usd: Number(p.fees_usd ?? 0) + (feeUsd ?? 0),
+          partials: closed ? Number(p.partials) : Number(p.partials) + 1,
+          ...(closed
+            ? { status: "closed", closed_at: new Date().toISOString(), exit_reason: reason, last_value_usd: 0, peak_value_usd: 0 }
+            : { status: "open", peak_value_usd: Number(p.peak_value_usd ?? 0) * kept, last_value_usd: Number(p.last_value_usd ?? 0) * kept }),
+        })
+        .eq("id", id);
+      const label = (p.symbol as string) ?? t.mint.slice(0, 6);
+      const sign = realized >= 0 ? "+" : "−";
+      await this.alert(
+        realized >= 0 ? "success" : "warning",
+        closed ? (realized >= 0 ? "PROFIT_REALIZED" : "LOSS_REALIZED") : "SELL_EXECUTED",
+        closed ? (realized >= 0 ? "LUCRO REALIZADO" : "PERDA REALIZADA") : "REALIZAÇÃO PARCIAL",
+        `${label}: ${reason}. Resultado desta venda: ${sign}US$ ${Math.abs(realized).toFixed(2)} (líquido de taxas), confirmado on-chain.`,
+        { mint: t.mint, realized_usd: realized, signature: fill.signature },
+      );
+      await this.event("execution", "order.finalized", label, { order_id: order.id, side: "sell", got_usd: got, realized_usd: realized, signature: fill.signature });
+      this.log("info", closed ? "posição real encerrada" : "realização parcial real", { symbol: label, realized, reason });
+      if (closed) {
+        void wallet.closeEmptyTokenAccounts(t.mint);
+        void this.ai
+          .explainExit({ token: label, motivo_entrada: p.entry_reason, motivo_saida: reason, custo_usd: Number(p.cost_usd), resultado_liquido_usd: Number(totalRealized.toFixed(2)), aberta_em: p.opened_at, parciais: p.partials })
+          .then(async (summary) => {
+            if (summary) await this.db.from("positions").update({ exit_detail: { ai_summary: summary, model: this.ai.model } }).eq("id", id);
+          });
+      }
+    } finally {
+      this.busyPositions.delete(id);
+      this.executing--;
+    }
+  }
+
+  /** After a restart: orders left mid-flight are marked for review; reconciliation verifies the chain. */
+  async recoverInterrupted() {
+    const { data } = await this.db
+      .from("orders")
+      .update({ status: "failed", error: "motor reiniciado durante a execução; conferido pela reconciliação" })
+      .in("status", ["pending", "submitted"])
+      .neq("mode", "paper")
+      .select("id,signature,mint,side");
+    if (data?.length) {
+      await this.alert("critical", "EXECUTION_FAILED", "ORDENS INTERROMPIDAS", `${data.length} ordem(ns) estavam em execução quando o motor reiniciou. A reconciliação vai comparar a carteira com o livro-razão antes de novas entradas.`, { orders: data });
+      this.log("warn", "ordens interrompidas no reinício", { count: data.length });
+    }
+    await this.db.from("positions").update({ status: "open" }).eq("status", "closing");
+  }
+
+  /** CLOSE_POSITION / CLOSE_ALL: manual exit at market, also with the bot stopped. */
+  async closePositions(positionId: string | null): Promise<{ ok: boolean; message: string }> {
+    let q = this.db.from("positions").select("*").in("status", ["open", "exit_stuck"]);
+    if (positionId) q = q.eq("id", positionId);
+    const { data: positions } = await q;
+    if (!positions?.length) return { ok: false, message: "nenhuma posição aberta" };
+    const { data: tokens } = await this.db
+      .from("tokens")
+      .select("mint,symbol,price_usd,liquidity_usd,volume_m5,volume_h1,buys_m5,sells_m5,change_m5,change_h1,market_cap_usd,snapshot_at,risk_level,risk_checked_at")
+      .in("mint", positions.map((p) => p.mint));
+    const tokenBy = new Map((tokens ?? []).map((t) => [t.mint as string, toState(t)]));
+    let n = 0;
+    for (const p of positions) {
+      const t = tokenBy.get(p.mint as string) ?? toState({ mint: p.mint });
+      if (p.mode === "paper") await this.sellPaper(p, t, 1, "encerramento manual");
+      else if (this.exec && this.wallet?.ready) {
+        this.exitFailures.delete(p.id as string);
+        await this.sellReal(p, t, 1, "encerramento manual");
+      } else continue;
+      n++;
+    }
+    return { ok: n > 0, message: n ? `${n} posição(ões) enviadas para encerramento` : "execução indisponível" };
+  }
+
+  /** CONVERT_SOL: deposited SOL → USDC trading capital. */
+  async convertSol(amountSol: number): Promise<{ ok: boolean; message: string }> {
+    if (!this.exec || !this.wallet?.ready) return { ok: false, message: "carteira indisponível" };
+    const l = await this.wallet.ledger();
+    if (amountSol > (l["available:SOL"] ?? 0) - 0.03) return { ok: false, message: "mantenha ao menos 0,03 SOL para taxas" };
+    const owner = await this.owner();
+    const { data: order } = await this.db
+      .from("orders")
+      .insert({ user_id: owner, idempotency_key: `convert-${Date.now()}`, mode: "assisted", side: "sell", mint: "So11111111111111111111111111111111111111112", amount_in: amountSol, status: "pending", reason: "conversão SOL → USDC" })
+      .select("id")
+      .single();
+    this.executing++;
+    let fill: SwapFill;
+    try {
+      fill = await this.exec.swap("So11111111111111111111111111111111111111112", USDC_MINT, String(Math.round(amountSol * 1e9)), async (sig, meta) => {
+        await this.db.from("orders").update({ status: "submitted", signature: sig, quote: meta }).eq("id", order!.id);
+      });
+    } finally {
+      this.executing--;
+    }
+    if (!fill.ok) {
+      await this.settleFees(fill, order!.id as string);
+      await this.db.from("orders").update({ status: "failed", error: fill.error }).eq("id", order!.id);
+      await this.alert("warning", "EXECUTION_FAILED", "CONVERSÃO NÃO EXECUTADA", `SOL → USDC: ${fill.error ?? "falha"}.`, {});
+      return { ok: false, message: fill.error ?? "falha" };
+    }
+    const got = Number(fill.outputReceived) / 1e6;
+    await this.wallet.postLedger(
+      [
+        { account: "available", asset: "SOL", amount: fill.solDelta },
+        { account: "conversion", asset: "SOL", amount: -fill.solDelta },
+        { account: "conversion", asset: "USDC", amount: -got },
+        { account: "available", asset: "USDC", amount: got },
+      ],
+      "conversion",
+      order!.id as string,
+      "conversão SOL → USDC",
+    );
+    await this.db.from("orders").update({ status: "finalized", actual_out: got, fee_sol: -fill.solDelta - amountSol, finalized_at: new Date().toISOString() }).eq("id", order!.id);
+    await this.alert("success", "CONVERSION_DONE", "CONVERSÃO CONCLUÍDA", `${amountSol} SOL → ${got.toFixed(2)} USDC, confirmada on-chain.`, { signature: fill.signature });
+    return { ok: true, message: `${got.toFixed(2)} USDC recebidos` };
+  }
 }
 
 function toState(r: Record<string, unknown>): TokenState {
@@ -487,6 +1019,10 @@ function toAtomic(v: unknown): string {
   if (typeof v === "string") return v.split(".")[0] || "0";
   const n = Number(v);
   return Number.isFinite(n) ? BigInt(Math.floor(n)).toString() : "0";
+}
+
+function entryReason(score: number, f: ReturnType<typeof computeFeatures>, cost: number) {
+  return `score ${score}; momentum 1h ${fmtPct(f.h1)}, 5m ${fmtPct(f.m5)}; compras ${f.buyRatio != null ? Math.round(f.buyRatio * 100) : "?"}%; custo ida e volta ${(cost * 100).toFixed(1)}%`;
 }
 
 function fmtPct(v: number | null) {

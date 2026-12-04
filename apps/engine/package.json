@@ -5,13 +5,16 @@
   "type": "module",
   "scripts": {
     "dev": "node --env-file=.env --experimental-strip-types src/index.ts",
-    "build": "esbuild src/index.ts --bundle --platform=node --target=node22 --format=esm --outfile=dist/index.js --external:@supabase/supabase-js --banner:js=\"import{createRequire}from'module';const require=createRequire(import.meta.url);\"",
+    "build": "esbuild src/index.ts --bundle --platform=node --target=node22 --format=esm --outfile=dist/index.js --external:@supabase/supabase-js --external:@solana/web3.js --external:@solana/spl-token --external:bs58 --banner:js=\"import{createRequire}from'module';const require=createRequire(import.meta.url);\"",
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test src/*.test.ts"
+    "test": "node --experimental-transform-types --no-warnings --test src/*.test.ts"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.49.4"
+    "@solana/spl-token": "^0.4.15",
+    "@solana/web3.js": "^1.99.0",
+    "@supabase/supabase-js": "^2.49.4",
+    "bs58": "^6.0.0"
   },
   "devDependencies": {
     "@gostock/core": "workspace:*",

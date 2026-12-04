@@ -37,6 +37,37 @@ export class Jupiter {
     };
   }
 
+  /** Order with taker: returns an unsigned transaction to sign plus the requestId for /execute. */
+  async order(inputMint: string, outputMint: string, amountAtomic: string, taker: string): Promise<Quote & { transaction: string; requestId: string }> {
+    const url = `${BASE}?inputMint=${inputMint}&outputMint=${outputMint}&amount=${amountAtomic}&taker=${taker}`;
+    const body = (await this.source.getJson(url, 1)) as Record<string, unknown>;
+    if (typeof body?.transaction !== "string" || !body.transaction || typeof body.requestId !== "string") {
+      const code = body?.errorMessage ?? body?.error ?? body?.errorCode ?? "sem transação";
+      throw new Error(`ordem recusada pela Jupiter (${String(code)})`);
+    }
+    return {
+      inAmount: typeof body.inAmount === "string" ? body.inAmount : amountAtomic,
+      outAmount: String(body.outAmount ?? "0"),
+      router: typeof body.router === "string" ? body.router : null,
+      feeBps: typeof body.feeBps === "number" ? body.feeBps : null,
+      transaction: body.transaction,
+      requestId: body.requestId,
+    };
+  }
+
+  /** Submits the signed transaction. Jupiter lands it and reports the result. */
+  async execute(signedTransaction: string, requestId: string) {
+    const body = (await this.source.postJson(`${BASE.replace(/order$/, "execute")}`, { signedTransaction, requestId }, 1, 60_000)) as Record<string, unknown>;
+    return {
+      status: body?.status === "Success" ? ("Success" as const) : ("Failed" as const),
+      signature: typeof body?.signature === "string" ? body.signature : null,
+      code: typeof body?.code === "number" ? body.code : null,
+      error: typeof body?.error === "string" ? body.error : null,
+      totalInputAmount: typeof body?.totalInputAmount === "string" ? body.totalInputAmount : null,
+      totalOutputAmount: typeof body?.totalOutputAmount === "string" ? body.totalOutputAmount : null,
+    };
+  }
+
   /** USD (USDC) → token: returns token atomic amount. */
   async buyQuote(mint: string, usd: number) {
     return this.quote(USDC_MINT, mint, String(Math.round(usd * 1e6)));

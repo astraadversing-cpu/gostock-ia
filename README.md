@@ -48,3 +48,11 @@ pnpm dev:engine  # precisa de apps/engine/.env
 ## Avisos de segurança esperados
 
 O verificador do Supabase aponta `owner_exists`, `login_guard` e `record_auth_event` como executáveis sem login. É intencional: são as funções de login, com escopo mínimo (não leem dados, só gravam eventos de autenticação permitidos e com limite por hora).
+
+## Carteira e dinheiro real (etapas 5 e 6)
+
+- `WALLET_MASTER_KEY` (só no Railway, 64+ caracteres aleatórios) cifra a chave da carteira de trading, que o motor gera sozinho no primeiro início. Guarde uma cópia offline: sem ela, os fundos da carteira ficam inacessíveis.
+- `SOLANA_RPC_URL` é opcional (RPC dedicada); sem ela o motor usa o RPC público.
+- Depósitos: USDC e SOL na rede Solana, creditados só após finalização. Reconciliação on-chain × livro-razão a cada 30 s; divergência bloqueia novas entradas reais.
+- Dinheiro real exige frase de confirmação + 2FA. Modo Assistido: cada compra espera aprovação (90 s). Limite fixo de US$ 10 por operação nesta fase.
+- Saques: só para o destino cadastrado, com carência de 24 h e código 2FA a cada saque.

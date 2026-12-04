@@ -5,7 +5,9 @@ import { Play } from "lucide-react";
 import { startBot } from "@/app/actions";
 import { useStatus } from "./status-provider";
 
-/** Turns new entries on (paper mode). Stopping is the STOP BOT button in the header. */
+const MODE_LABEL = { paper: "Paper Trading", assisted: "modo Assistido (dinheiro real)", autonomous: "modo Autônomo (dinheiro real)" } as const;
+
+/** Turns new entries on in the current mode. Stopping is the STOP BOT button in the header. */
 export function BotControl() {
   const { data, online, refresh } = useStatus();
   const [msg, setMsg] = useState<string | null>(null);
@@ -14,7 +16,15 @@ export function BotControl() {
   const hunter = data?.heartbeat?.info?.modules?.hunter ?? false;
   const last = data?.commands?.[0];
 
-  if (enabled) return <p className="text-[12px] text-[#1fd17a]">Novas entradas liberadas em modo {data?.settings?.mode}. Use o STOP BOT no topo para bloquear.</p>;
+  const mode = data?.settings?.mode ?? "paper";
+  const blocked = data?.heartbeat?.info?.hunter?.blocked;
+  if (enabled)
+    return (
+      <div className="space-y-1">
+        <p className="text-[12px] text-[#1fd17a]">Novas entradas liberadas em {MODE_LABEL[mode]}. Use o STOP BOT no topo para bloquear.</p>
+        {mode !== "paper" && blocked && <p className="text-[12px] text-[#f5c46b]">Em espera: {blocked}.</p>}
+      </div>
+    );
 
   return (
     <div className="space-y-2">
@@ -29,7 +39,7 @@ export function BotControl() {
           })
         }
       >
-        <Play size={15} /> {pending ? "Enviando…" : "Ligar bot em Paper Trading"}
+        <Play size={15} /> {pending ? "Enviando…" : `Ligar bot em ${MODE_LABEL[mode]}`}
       </button>
       {!online && <p className="text-[12px] text-muted">Motor offline.</p>}
       {online && !hunter && <p className="text-[12px] text-muted">Hunter não instalado (falta JUPITER_API_KEY no motor).</p>}

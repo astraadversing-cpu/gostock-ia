@@ -1,6 +1,7 @@
 import Link from "next/link";
-import { BriefcaseBusiness, FlaskConical, History, Radar } from "lucide-react";
+import { BriefcaseBusiness, CircleDollarSign, FlaskConical, History, Radar } from "lucide-react";
 import { AutoRefresh } from "@/components/auto-refresh";
+import { ClosePositionButton } from "@/components/close-position";
 import { Empty, PageHeader, Panel, fmtDateTime, timeAgo } from "@/components/ui";
 import { pct, pctTone, usd } from "@/lib/format";
 import { createSupabaseServer } from "@/lib/supabase/server";
@@ -19,47 +20,69 @@ export default async function OperationsPage() {
   const [{ data: open }, { data: closed }, { data: sells }, { data: opps }, { data: settings }] = await Promise.all([
     supabase.from("positions").select("*").in("status", ["open", "closing", "exit_stuck"]).order("opened_at", { ascending: false }),
     supabase.from("positions").select("*").eq("status", "closed").order("closed_at", { ascending: false }).limit(50),
-    supabase.from("orders").select("realized_pnl_usd,fee_usd,mode").eq("side", "sell").eq("mode", "paper"),
+    supabase.from("orders").select("realized_pnl_usd,fee_usd,mode,side,status").in("status", ["finalized", "failed"]),
     supabase.from("opportunities").select("id,symbol,mint,score,decision,reasons,ai,round_trip_cost,size_usd,analysis_ms,created_at").order("created_at", { ascending: false }).limit(25),
     supabase.from("settings").select("paper_capital_usd,mode,trading_enabled").single(),
   ]);
 
-  // Paper metrics, from closed paper positions only (net of estimated fees).
-  const paperClosed = (closed ?? []).filter((p) => p.mode === "paper");
-  const results = paperClosed.map((p) => Number(p.realized_pnl_usd ?? 0));
-  const wins = results.filter((r) => r > 0);
-  const losses = results.filter((r) => r <= 0);
-  const grossWin = wins.reduce((a, b) => a + b, 0);
-  const grossLoss = Math.abs(losses.reduce((a, b) => a + b, 0));
-  const realized = results.reduce((a, b) => a + b, 0) + (open ?? []).filter((p) => p.mode === "paper").reduce((a, p) => a + Number(p.realized_pnl_usd ?? 0), 0);
-  const unrealized = (open ?? [])
-    .filter((p) => p.mode === "paper" && p.last_value_usd != null)
-    .reduce((a, p) => a + Number(p.last_value_usd) - Number(p.cost_basis_usd ?? 0), 0);
   const capital = Number(settings?.paper_capital_usd ?? 1000);
-  const fees = (sells ?? []).reduce((a, s) => a + Number(s.fee_usd ?? 0), 0);
-  const holdMin = paperClosed.filter((p) => p.closed_at).map((p) => (Date.parse(p.closed_at) - Date.parse(p.opened_at)) / 60_000);
-
-  const metrics: [string, React.ReactNode][] = [
-    ["Patrimônio simulado", <span key="e" className="font-mono">{money(capital + realized + unrealized)}</span>],
-    ["Resultado realizado", <span key="r" className={`font-mono ${tone(realized)}`}>{money(realized)}</span>],
-    ["Não realizado", <span key="u" className={`font-mono ${tone(unrealized)}`}>{money(unrealized)}</span>],
-    ["Operações encerradas", <span key="n" className="font-mono">{paperClosed.length}</span>],
-    ["Taxa de acerto", <span key="w" className="font-mono">{results.length ? `${Math.round((wins.length / results.length) * 100)}%` : "—"}</span>],
-    ["Profit factor", <span key="pf" className="font-mono">{grossLoss > 0 ? (grossWin / grossLoss).toFixed(2) : wins.length ? "∞" : "—"}</span>],
-    ["Ganho médio", <span key="gw" className="font-mono text-[#1fd17a]">{wins.length ? money(grossWin / wins.length) : "—"}</span>],
-    ["Perda média", <span key="gl" className="font-mono text-[#ff6b7a]">{losses.length ? money(-grossLoss / losses.length) : "—"}</span>],
-    ["Permanência média", <span key="h" className="font-mono">{holdMin.length ? `${Math.round(holdMin.reduce((a, b) => a + b, 0) / holdMin.length)} min` : "—"}</span>],
-    ["Taxas estimadas", <span key="f" className="font-mono">{money(fees)}</span>],
-  ];
+  const isPaper = (m: string) => m === "paper";
+  const perf = (real: boolean) => {
+    const sel = (m: string) => (real ? !isPaper(m) : isPaper(m));
+    const done = (closed ?? []).filter((p) => sel(p.mode));
+    const opened = (open ?? []).filter((p) => sel(p.mode));
+    const results = done.map((p) => Number(p.realized_pnl_usd ?? 0));
+    const wins = results.filter((r) => r > 0);
+    const losses = results.filter((r) => r <= 0);
+    const grossWin = wins.reduce((a, b) => a + b, 0);
+    const grossLoss = Math.abs(losses.reduce((a, b) => a + b, 0));
+    const realized = results.reduce((a, b) => a + b, 0) + opened.reduce((a, p) => a + Number(p.realized_pnl_usd ?? 0), 0);
+    const unrealized = opened.filter((p) => p.last_value_usd != null).reduce((a, p) => a + Number(p.last_value_usd) - Number(p.cost_basis_usd ?? 0), 0);
+    const fees = (sells ?? []).filter((o) => sel(o.mode)).reduce((a, o) => a + Number(o.fee_usd ?? 0), 0);
+    const holdMin = done.filter((p) => p.closed_at).map((p) => (Date.parse(p.closed_at) - Date.parse(p.opened_at)) / 60_000);
+    const rows: [string, React.ReactNode][] = [
+      ...(real ? [] : ([["Patrimônio simulado", <span key="e" className="font-mono">{money(capital + realized + unrealized)}</span>]] as [string, React.ReactNode][])),
+      ["Resultado realizado", <span key="r" className={`font-mono ${tone(realized)}`}>{money(realized)}</span>],
+      ["Não realizado", <span key="u" className={`font-mono ${tone(unrealized)}`}>{money(unrealized)}</span>],
+      ["Operações encerradas", <span key="n" className="font-mono">{done.length}</span>],
+      ["Taxa de acerto", <span key="w" className="font-mono">{results.length ? `${Math.round((wins.length / results.length) * 100)}%` : "—"}</span>],
+      ["Profit factor", <span key="pf" className="font-mono">{grossLoss > 0 ? (grossWin / grossLoss).toFixed(2) : wins.length ? "∞" : "—"}</span>],
+      ["Ganho médio", <span key="gw" className="font-mono text-[#1fd17a]">{wins.length ? money(grossWin / wins.length) : "—"}</span>],
+      ["Perda média", <span key="gl" className="font-mono text-[#ff6b7a]">{losses.length ? money(-grossLoss / losses.length) : "—"}</span>],
+      ["Permanência média", <span key="h" className="font-mono">{holdMin.length ? `${Math.round(holdMin.reduce((a, b) => a + b, 0) / holdMin.length)} min` : "—"}</span>],
+      [real ? "Taxas de rede pagas" : "Taxas estimadas", <span key="f" className="font-mono">{money(fees)}</span>],
+    ];
+    return { rows, any: done.length + opened.length > 0 };
+  };
+  const paperPerf = perf(false);
+  const realPerf = perf(true);
+  const mode = settings?.mode ?? "paper";
+  const metrics = paperPerf.rows;
 
   return (
     <>
       <AutoRefresh everyMs={20_000} />
-      <PageHeader title="Operações" subtitle="Paper Trading: compras e vendas simuladas a preço de cotação real da Jupiter. Nenhum dinheiro se move.">
-        <span className="chip text-[#f5a524] border-[#f5a524]/40">PAPER</span>
+      <PageHeader
+        title="Operações"
+        subtitle={mode === "paper" ? "Paper Trading: compras e vendas simuladas a preço de cotação real da Jupiter. Nenhum dinheiro se move." : "Dinheiro real: valores de compra e venda vêm das transações finalizadas na blockchain."}
+      >
+        <span className={`chip ${mode === "paper" ? "text-[#f5a524] border-[#f5a524]/40" : "text-[#1fd17a] border-[#1fd17a]/40"}`}>{mode === "paper" ? "PAPER" : mode === "assisted" ? "REAL · ASSISTIDO" : "REAL · AUTÔNOMO"}</span>
       </PageHeader>
       <div className="grid gap-4 lg:grid-cols-3">
-        <Panel title="Desempenho simulado" icon={FlaskConical}>
+        {(realPerf.any || mode !== "paper") && (
+          <Panel title="Desempenho real" icon={CircleDollarSign} className="lg:col-span-3">
+            <dl className="grid sm:grid-cols-2 lg:grid-cols-3 gap-x-8 gap-y-1.5 text-[13px]">
+              {realPerf.rows.map(([k, v]) => (
+                <div key={k} className="flex justify-between gap-3">
+                  <dt className="text-muted">{k}</dt>
+                  <dd>{v}</dd>
+                </div>
+              ))}
+            </dl>
+            <p className="text-[11px] text-muted mt-3">Resultados líquidos de taxas de rede, calculados a partir das transações finalizadas. Poucas operações não têm valor estatístico.</p>
+          </Panel>
+        )}
+        <Panel title="Desempenho simulado (paper)" icon={FlaskConical}>
           <dl className="space-y-1.5 text-[13px]">
             {metrics.map(([k, v]) => (
               <div key={k} className="flex justify-between gap-3">
@@ -73,7 +96,7 @@ export default async function OperationsPage() {
           </p>
         </Panel>
 
-        <Panel title="Posições abertas" icon={BriefcaseBusiness} className="lg:col-span-2">
+        <Panel title="Posições abertas" icon={BriefcaseBusiness} className="lg:col-span-2" action={open && open.length > 1 ? <ClosePositionButton id={null} all /> : undefined}>
           {!open?.length ? (
             <Empty icon={BriefcaseBusiness} title="Nenhuma posição aberta">
               {settings?.trading_enabled ? "O Hunter está procurando entradas que passem por todos os filtros." : "Ligue o bot em Paper Trading no Terminal para o Hunter começar a operar em simulação."}
@@ -90,6 +113,7 @@ export default async function OperationsPage() {
                     <th>Pico</th>
                     <th>Parciais</th>
                     <th>Aberta</th>
+                    <th></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -102,7 +126,8 @@ export default async function OperationsPage() {
                       <tr key={p.id}>
                         <td>
                           <Link href={`/mercado/${p.mint}`} className="font-semibold">{p.symbol ?? p.mint.slice(0, 6)}</Link>
-                          <span className="chip !h-4 !px-1.5 ml-2 text-[#f5a524] border-[#f5a524]/40 !text-[9px]">{p.mode.toUpperCase()}</span>
+                          <span className={`chip !h-4 !px-1.5 ml-2 !text-[9px] ${p.mode === "paper" ? "text-[#f5a524] border-[#f5a524]/40" : "text-[#1fd17a] border-[#1fd17a]/40"}`}>{p.mode === "paper" ? "PAPER" : "REAL"}</span>
+                          {p.status !== "open" && <span className="chip !h-4 !px-1.5 ml-1 !text-[9px] text-[#ff8a95] border-[#ff8a95]/40">{p.status === "closing" ? "VENDENDO" : "SAÍDA TRAVADA"}</span>}
                           <p className="text-[11px] text-muted max-w-[280px]">{p.entry_reason}</p>
                         </td>
                         <td className="font-mono">{money(basis)}</td>
@@ -111,6 +136,7 @@ export default async function OperationsPage() {
                         <td className="font-mono text-muted">{pct(peak)}</td>
                         <td className="font-mono">{p.partials}</td>
                         <td className="text-muted">{timeAgo(p.opened_at, now)}</td>
+                        <td>{p.status !== "closing" && <ClosePositionButton id={p.id} />}</td>
                       </tr>
                     );
                   })}
@@ -209,7 +235,7 @@ export default async function OperationsPage() {
           )}
         </Panel>
       </div>
-      <p className="text-[11px] text-muted mt-4">Valores de saída vêm de cotações de venda da Jupiter para a quantidade exata da posição; taxa de rede estimada em {usd(0.02, false)} por swap.</p>
+      <p className="text-[11px] text-muted mt-4">Valores de saída vêm de cotações de venda da Jupiter para a quantidade exata da posição. Paper: taxa de rede estimada em {usd(0.02, false)} por swap; real: taxa efetivamente paga, lida da transação.</p>
     </>
   );
 }

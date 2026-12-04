@@ -1,6 +1,6 @@
 // GoStock.IA engine — persistent worker (runs on Railway, never on Vercel).
-// Stage 1: heartbeat, command processing (STOP_BOT), integration presence report.
-// Trading modules are reported as NOT installed until they exist, so the UI cannot show fake activity.
+// Heartbeat, commands, market data, Hunter/Titan, custody (wallet), real execution.
+// Modules are reported as NOT ready until they really are, so the UI cannot show fake activity.
 
 import { createClient } from "@supabase/supabase-js";
 import { HEARTBEAT_INTERVAL_MS, INTEGRATIONS, type IntegrationId, type WorkerInfo } from "@gostock/core";
@@ -9,8 +9,12 @@ import { MarketCollector } from "./market.ts";
 import { Analyst } from "./ai.ts";
 import { Jupiter } from "./jupiter.ts";
 import { Titan } from "./titan.ts";
+import { SolanaRpc } from "./solana.ts";
+import { WalletService } from "./wallet.ts";
+import { Executor } from "./executor.ts";
+import { Source } from "./http.ts";
 
-const VERSION = "0.3.1";
+const VERSION = "0.5.0";
 const WORKER_ID = process.env.WORKER_ID ?? "engine-1";
 const COMMAND_POLL_MS = 2_000;
 
@@ -36,7 +40,12 @@ const startedAt = new Date();
 const market = new MarketCollector(supabase, (level, msg, extra) => log(level, msg, extra));
 const jupiter = process.env.JUPITER_API_KEY ? new Jupiter(process.env.JUPITER_API_KEY) : null;
 const analyst = new Analyst(process.env.OPENAI_API_KEY);
-const titan = jupiter ? new Titan(supabase, jupiter, analyst, (level, msg, extra) => log(level, msg, extra)) : null;
+const rpc = new SolanaRpc();
+const wallet = new WalletService(supabase, rpc, (level, msg, extra) => log(level, msg, extra));
+const executor = jupiter ? new Executor(jupiter, wallet) : null;
+const titan = jupiter ? new Titan(supabase, jupiter, analyst, (level, msg, extra) => log(level, msg, extra), executor, wallet) : null;
+const fxSource = new Source("fx", 2_000, 8_000);
+const fx: NonNullable<WorkerInfo["fx"]> = { usd_brl: null, sol_usd: null, at: null, source: "AwesomeAPI (USD-BRL) · Jupiter (SOL)" };
 let lastError: string | null = null;
 let stopping = false;
 
@@ -63,8 +72,10 @@ async function beat(status: string) {
     integrations: integrationPresence(),
     uptime_s: Math.round((Date.now() - startedAt.getTime()) / 1000),
     open_positions: titan?.openPositions ?? 0,
-    executing_orders: 0,
-    protecting: false,
+    executing_orders: titan?.executing ?? 0,
+    protecting: (titan?.openPositions ?? 0) > 0,
+    wallet: wallet.info(),
+    fx,
     last_error: lastError,
     hunter: titan ? { ...titan.stats, ai_model: analyst.model, ai_status: analyst.enabled ? "ativo" : analyst.disabledReason } : undefined,
     market: {
@@ -106,6 +117,10 @@ async function processCommands() {
     return;
   }
   for (const cmd of (cmds ?? []) as CommandRow[]) {
+    if (ASYNC_COMMANDS.has(cmd.type)) {
+      void runAsyncCommand(cmd);
+      continue;
+    }
     // Claim the command atomically so two workers never process it twice.
     const { data: claimed } = await supabase
       .from("commands")
@@ -149,6 +164,60 @@ async function processCommands() {
   }
 }
 
+// Commands that move money run in the background so STOP_BOT is never queued behind a swap.
+const ASYNC_COMMANDS = new Set(["APPROVE_ORDER", "REJECT_ORDER", "CLOSE_POSITION", "CLOSE_ALL", "CONVERT_SOL"]);
+const runningAsync = new Set<string>();
+
+async function runAsyncCommand(cmd: CommandRow) {
+  if (runningAsync.has(cmd.id)) return;
+  const { data: claimed } = await supabase.from("commands").update({ status: "acked" }).eq("id", cmd.id).eq("status", "pending").select("id");
+  if (!claimed?.length) return;
+  runningAsync.add(cmd.id);
+  let outcome: { ok: boolean; message: string };
+  try {
+    if (!titan) outcome = { ok: false, message: "Titan indisponível (Jupiter ausente)" };
+    else if (cmd.type === "APPROVE_ORDER") outcome = await titan.approve(String(cmd.payload?.order_id));
+    else if (cmd.type === "REJECT_ORDER") outcome = await titan.reject(String(cmd.payload?.order_id));
+    else if (cmd.type === "CLOSE_POSITION") outcome = await titan.closePositions(String(cmd.payload?.position_id));
+    else if (cmd.type === "CLOSE_ALL") outcome = await titan.closePositions(null);
+    else if (cmd.type === "CONVERT_SOL") outcome = await titan.convertSol(Number(cmd.payload?.amount));
+    else outcome = { ok: false, message: "comando desconhecido" };
+  } catch (e) {
+    outcome = { ok: false, message: (e as Error).message.slice(0, 200) };
+    log("error", "falha em comando assíncrono", { type: cmd.type, error: (e as Error).message });
+  } finally {
+    runningAsync.delete(cmd.id);
+  }
+  await supabase.from("commands").update({ status: outcome.ok ? "done" : "failed", result: { message: outcome.message }, processed_at: new Date().toISOString() }).eq("id", cmd.id);
+  await audit(cmd.user_id, `command.${cmd.type.toLowerCase()}`, { command_id: cmd.id, ok: outcome.ok, message: outcome.message });
+  log("info", "comando processado", { type: cmd.type, ok: outcome.ok, message: outcome.message });
+}
+
+async function refreshFx() {
+  try {
+    const r = (await fxSource.getJson("https://economia.awesomeapi.com.br/json/last/USD-BRL", 1)) as { USDBRL?: { bid?: string } };
+    const v = Number(r?.USDBRL?.bid);
+    if (Number.isFinite(v) && v > 0) {
+      fx.usd_brl = v;
+      fx.at = new Date().toISOString();
+    }
+  } catch (e) {
+    log("warn", "cotação USD-BRL indisponível", { error: (e as Error).message });
+  }
+  if (jupiter) {
+    try {
+      const q = await jupiter.buyQuote("So11111111111111111111111111111111111111112", 1);
+      const lamportsPerUsd = Number(q.outAmount);
+      if (lamportsPerUsd > 0) {
+        fx.sol_usd = 1e9 / lamportsPerUsd;
+        wallet.solUsd = fx.sol_usd;
+      }
+    } catch (e) {
+      log("warn", "preço SOL indisponível", { error: (e as Error).message });
+    }
+  }
+}
+
 function loop(fn: () => Promise<void>, everyMs: number, name: string) {
   const run = async () => {
     if (stopping) return;
@@ -186,24 +255,36 @@ loop(processCommands, COMMAND_POLL_MS, "commands");
 loop(() => market.discover(), 60_000, "market.discover");
 setTimeout(() => loop(() => market.snapshot(), 60_000, "market.snapshot"), 15_000);
 setTimeout(() => loop(() => market.checkRisk(), 20_000, "market.risk"), 30_000);
-loop(() => market.flushSourceStats([analyst.source, ...(jupiter ? [jupiter.source] : [])]), 30_000, "market.sources");
+loop(() => market.flushSourceStats([analyst.source, rpc.source, fxSource, ...(jupiter ? [jupiter.source] : [])]), 30_000, "market.sources");
+// FX + SOL price (also proves the Jupiter key every 5 min)
+loop(refreshFx, 300_000, "fx");
+// Stage 5: custody — wallet, deposits, reconciliation, withdrawals
+try {
+  await wallet.init();
+} catch (e) {
+  wallet.status = "error";
+  lastError = `wallet: ${(e as Error).message}`;
+  log("error", "falha ao iniciar carteira", { error: (e as Error).message });
+}
+modules.wallet = wallet.ready;
+if (titan) await titan.recoverInterrupted().catch((e) => log("error", "falha na recuperação de ordens", { error: (e as Error).message }));
+modules.execution = wallet.ready && Boolean(executor);
+if (wallet.address) {
+  loop(async () => {
+    await wallet.syncDeposits();
+    await wallet.refresh();
+  }, 30_000, "wallet.sync");
+}
+if (wallet.ready) loop(() => wallet.processWithdrawals(), 20_000, "wallet.withdrawals");
 // Stage 4: Hunter + paper trading (only when the owner turns the bot on, mode paper)
 await analyst.init();
 modules.ai = analyst.enabled;
 log("info", "analista de IA", { model: analyst.model, status: analyst.disabledReason ?? "ativo" });
 if (titan && jupiter) {
-  // Health probe: quote US$ 1 → SOL every 10 min so the Jupiter key is proven even with no candidates.
-  loop(async () => {
-    try {
-      const q = await jupiter.buyQuote("So11111111111111111111111111111111111111112", 1);
-      log("info", "jupiter ok", { lamports_por_usd: q.outAmount, router: q.router });
-    } catch (e) {
-      log("warn", "jupiter indisponível", { error: (e as Error).message });
-    }
-  }, 600_000, "jupiter.health");
+  log("info", "jupiter ativo");
   setTimeout(() => loop(() => titan.hunt(), 60_000, "titan.hunt"), 45_000);
   loop(() => titan.manage(), 30_000, "titan.manage");
 } else {
-  log("warn", "JUPITER_API_KEY ausente: Hunter e paper trading desligados");
+  log("warn", "JUPITER_API_KEY ausente: Hunter, paper e execução desligados");
 }
 setTimeout(() => loop(() => market.prune(), 3_600_000, "market.prune"), 120_000);

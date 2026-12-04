@@ -19,6 +19,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Logo } from "./logo";
+import { ApprovalBanner } from "./approval-banner";
 import { useStatus } from "./status-provider";
 import { stopBot } from "@/app/actions";
 import { logout } from "@/app/mfa/actions";
@@ -136,6 +137,7 @@ export function AppShell({ displayName, avatarUrl, children }: { displayName: st
       </header>
 
       <main className="mx-auto max-w-6xl px-4 pt-6 page-enter" key={path}>
+        <ApprovalBanner />
         {children}
       </main>
 

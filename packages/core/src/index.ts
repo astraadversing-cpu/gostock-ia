@@ -6,7 +6,15 @@ export const HEARTBEAT_INTERVAL_MS = 15_000;
 
 export type TradingMode = "paper" | "assisted" | "autonomous";
 
-export type CommandType = "STOP_BOT" | "START_BOT" | "SET_MODE" | "CLOSE_POSITION" | "CLOSE_ALL";
+export type CommandType =
+  | "STOP_BOT"
+  | "START_BOT"
+  | "SET_MODE"
+  | "CLOSE_POSITION"
+  | "CLOSE_ALL"
+  | "APPROVE_ORDER"
+  | "REJECT_ORDER"
+  | "CONVERT_SOL";
 
 /** Status labels shown in the terminal (spec: BOT ONLINE, MONITORING MARKET, ...). */
 export type BotStatus =
@@ -59,7 +67,22 @@ export interface WorkerInfo {
     lastCycleMs: number | null;
     ai_model: string | null;
     ai_status: string | null;
+    /** Why real entries are on hold (real modes only). */
+    blocked?: string | null;
   };
+  /** Trading wallet state (public address only; the secret never leaves the worker). */
+  wallet?: {
+    status: "no_master_key" | "ready" | "key_mismatch" | "error";
+    address: string | null;
+    sol: number | null;
+    usdc: number | null;
+    checked_at: string | null;
+    reconciled: boolean | null;
+    reconcile_note: string | null;
+    rpc: string;
+  };
+  /** Reference prices for display. Null when the source is unavailable — never invented. */
+  fx?: { usd_brl: number | null; sol_usd: number | null; at: string | null; source: string };
 }
 
 export type EngineModule = "market" | "hunter" | "risk" | "execution" | "wallet" | "ai";
@@ -87,11 +110,11 @@ export const INTEGRATIONS: IntegrationSpec[] = [
   { id: "supabase", name: "Supabase", purpose: "Banco, autenticação e tempo real", envVars: ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"], stage: 1 },
   { id: "dexscreener", name: "DexScreener", purpose: "Pares, preço, volume e liquidez", envVars: [], stage: 3 },
   { id: "rugcheck", name: "RugCheck", purpose: "Riscos do token, authorities e holders", envVars: [], stage: 3 },
-  { id: "helius", name: "Helius", purpose: "RPC Solana e webhooks de depósito", envVars: ["HELIUS_API_KEY"], stage: 3 },
+  { id: "helius", name: "RPC Solana dedicada", purpose: "Opcional: limites maiores que o RPC público", envVars: ["SOLANA_RPC_URL"], stage: 5 },
   { id: "jupiter", name: "Jupiter Swap API V2", purpose: "Cotação e execução de swaps", envVars: ["JUPITER_API_KEY"], stage: 4 },
   { id: "openai", name: "OpenAI", purpose: "Análise de mercado e justificativas", envVars: ["OPENAI_API_KEY"], stage: 4 },
   { id: "redis", name: "Upstash Redis", purpose: "Fila de ordens e barramento dos agentes", envVars: ["REDIS_URL"], stage: 4 },
-  { id: "wallet_key", name: "Carteira de trading", purpose: "Assinatura de transações (só no worker)", envVars: ["WALLET_MASTER_KEY", "WALLET_ENCRYPTED_SECRET"], stage: 5 },
+  { id: "wallet_key", name: "Carteira de trading", purpose: "Assinatura de transações (só no worker)", envVars: ["WALLET_MASTER_KEY"], stage: 5 },
 ];
 
 export function isWorkerOnline(hb: Pick<Heartbeat, "last_seen"> | null | undefined, now = Date.now()): boolean {
