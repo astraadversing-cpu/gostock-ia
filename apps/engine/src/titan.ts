@@ -457,6 +457,11 @@ export class Titan {
         const entryLiq = Number(p.entry_liquidity_usd ?? 0);
         const liqCollapsed = t.liquidityUsd != null && entryLiq > 0 && t.liquidityUsd < 0.8 * entryLiq;
         const turnedDanger = t.riskLevel === "danger" && p.entry_risk_level !== "danger";
+        // Patrimônio shows only what can really be sold: a position without a sell quote is worth zero until a quote returns.
+        // A single miss can be a Jupiter hiccup, so the value is zeroed from the second miss (or at once if the pool collapsed).
+        if (isReal && (liqCollapsed || turnedDanger || misses >= 2) && Number(p.last_value_usd ?? 1) !== 0) {
+          await this.db.from("positions").update({ last_value_usd: 0 }).eq("id", p.id);
+        }
         if (isReal && (liqCollapsed || turnedDanger || misses >= EMERGENCY_QUOTE_MISSES)) {
           const why = liqCollapsed ? "liquidez caiu" : turnedDanger ? "RugCheck passou a apontar risco crítico" : `${misses} ciclos sem cotação`;
           if (misses === 1 || misses === EMERGENCY_QUOTE_MISSES) {
@@ -888,7 +893,8 @@ export class Titan {
         this.exitFailures.set(id, fails);
         const stuck = fails >= MAX_EXIT_FAILURES;
         await this.db.from("orders").update({ status: "failed", error: fill.error, fee_sol: fill.landed ? -fill.solDelta : null, fee_usd: feeUsd }).eq("id", order.id);
-        await this.db.from("positions").update({ status: stuck ? "exit_stuck" : "open" }).eq("id", id);
+        // A position the bot cannot sell is worth zero in the totals until it is sold.
+        await this.db.from("positions").update(stuck ? { status: "exit_stuck", last_value_usd: 0 } : { status: "open" }).eq("id", id);
         if (fails === 1 || stuck) {
           await this.alert(stuck ? "critical" : "warning", "EXECUTION_FAILED", stuck ? "SAÍDA TRAVADA" : "VENDA NÃO EXECUTADA", `${p.symbol ?? t.mint.slice(0, 6)}: ${fill.error ?? "falha"}.${stuck ? " Após 5 tentativas a posição foi marcada para revisão manual." : " Nova tentativa no próximo ciclo."}`, { position_id: id });
         }
