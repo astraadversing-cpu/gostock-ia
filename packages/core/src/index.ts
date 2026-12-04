@@ -1,0 +1,148 @@
+// Shared domain logic for GoStock.IA (web + engine).
+// Everything here is pure and side-effect free so it can be unit-tested.
+
+export const WORKER_STALE_AFTER_MS = 60_000;
+export const HEARTBEAT_INTERVAL_MS = 15_000;
+
+export type TradingMode = "paper" | "assisted" | "autonomous";
+
+export type CommandType = "STOP_BOT" | "START_BOT" | "SET_MODE" | "CLOSE_POSITION" | "CLOSE_ALL";
+
+/** Status labels shown in the terminal (spec: BOT ONLINE, MONITORING MARKET, ...). */
+export type BotStatus =
+  | "OFFLINE"
+  | "BOT ONLINE"
+  | "MONITORING MARKET"
+  | "POSITION OPEN"
+  | "EXECUTING ORDER"
+  | "PROTECTING PROFITS"
+  | "STOPPED";
+
+/** Visual state of the AI Core animation. Must reflect real backend state only. */
+export type CoreState =
+  | "IDLE"
+  | "SCANNING"
+  | "ANALYZING"
+  | "BUYING"
+  | "HOLDING"
+  | "PROFIT"
+  | "SELLING"
+  | "WARNING"
+  | "STOPPED";
+
+export interface Heartbeat {
+  worker_id: string;
+  status: string;
+  version: string | null;
+  info: WorkerInfo;
+  started_at: string | null;
+  last_seen: string;
+}
+
+export interface WorkerInfo {
+  /** Which engine modules are actually installed in this build. */
+  modules?: Partial<Record<EngineModule, boolean>>;
+  /** Presence (never values) of credentials in the worker environment. */
+  integrations?: Partial<Record<IntegrationId, boolean>>;
+  uptime_s?: number;
+  open_positions?: number;
+  executing_orders?: number;
+  protecting?: boolean;
+  last_error?: string | null;
+}
+
+export type EngineModule = "hunter" | "risk" | "execution" | "wallet" | "ai";
+
+export type IntegrationId =
+  | "supabase"
+  | "helius"
+  | "jupiter"
+  | "dexscreener"
+  | "rugcheck"
+  | "openai"
+  | "wallet_key"
+  | "redis";
+
+export interface IntegrationSpec {
+  id: IntegrationId;
+  name: string;
+  purpose: string;
+  /** Env vars the worker needs. Empty = public API, no credential. */
+  envVars: string[];
+  stage: number;
+}
+
+export const INTEGRATIONS: IntegrationSpec[] = [
+  { id: "supabase", name: "Supabase", purpose: "Banco, autenticação e tempo real", envVars: ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"], stage: 1 },
+  { id: "dexscreener", name: "DexScreener", purpose: "Pares, preço, volume e liquidez", envVars: [], stage: 3 },
+  { id: "rugcheck", name: "RugCheck", purpose: "Riscos do token, authorities e holders", envVars: [], stage: 3 },
+  { id: "helius", name: "Helius", purpose: "RPC Solana e webhooks de depósito", envVars: ["HELIUS_API_KEY"], stage: 3 },
+  { id: "jupiter", name: "Jupiter Swap API V2", purpose: "Cotação e execução de swaps", envVars: ["JUPITER_API_KEY"], stage: 4 },
+  { id: "openai", name: "OpenAI", purpose: "Análise de mercado e justificativas", envVars: ["OPENAI_API_KEY"], stage: 4 },
+  { id: "redis", name: "Upstash Redis", purpose: "Fila de ordens e barramento dos agentes", envVars: ["REDIS_URL"], stage: 4 },
+  { id: "wallet_key", name: "Carteira de trading", purpose: "Assinatura de transações (só no worker)", envVars: ["WALLET_MASTER_KEY", "WALLET_ENCRYPTED_SECRET"], stage: 5 },
+];
+
+export function isWorkerOnline(hb: Pick<Heartbeat, "last_seen"> | null | undefined, now = Date.now()): boolean {
+  if (!hb) return false;
+  const seen = Date.parse(hb.last_seen);
+  if (Number.isNaN(seen)) return false;
+  return now - seen <= WORKER_STALE_AFTER_MS;
+}
+
+/**
+ * Derive the public bot status from real state only.
+ * A module that is not installed can never be reported as running.
+ */
+export function deriveBotStatus(
+  hb: Heartbeat | null | undefined,
+  tradingEnabled: boolean,
+  now = Date.now(),
+): BotStatus {
+  if (!isWorkerOnline(hb, now)) return "OFFLINE";
+  if (!tradingEnabled) return "STOPPED";
+  const info = hb!.info ?? {};
+  if ((info.executing_orders ?? 0) > 0) return "EXECUTING ORDER";
+  if (info.protecting) return "PROTECTING PROFITS";
+  if ((info.open_positions ?? 0) > 0) return "POSITION OPEN";
+  if (info.modules?.hunter) return "MONITORING MARKET";
+  return "BOT ONLINE";
+}
+
+export function deriveCoreState(status: BotStatus, hasWarning = false): CoreState {
+  if (hasWarning) return "WARNING";
+  switch (status) {
+    case "OFFLINE":
+    case "STOPPED":
+      return "STOPPED";
+    case "EXECUTING ORDER":
+      return "BUYING";
+    case "POSITION OPEN":
+    case "PROTECTING PROFITS":
+      return "HOLDING";
+    case "MONITORING MARKET":
+      return "SCANNING";
+    default:
+      return "IDLE";
+  }
+}
+
+/** Modes that may be enabled given what is actually built and unlocked. */
+export function allowedModes(opts: { realTradingUnlocked: boolean; modules: WorkerInfo["modules"] }): TradingMode[] {
+  const modes: TradingMode[] = [];
+  if (opts.modules?.hunter) modes.push("paper");
+  if (opts.realTradingUnlocked && opts.modules?.execution && opts.modules?.wallet) {
+    modes.push("assisted", "autonomous");
+  }
+  return modes;
+}
+
+export const OWNER_PASSWORD_MIN_LENGTH = 12;
+
+export function validateNewPassword(pw: string): string | null {
+  if (pw.length < OWNER_PASSWORD_MIN_LENGTH) return `A senha precisa de pelo menos ${OWNER_PASSWORD_MIN_LENGTH} caracteres.`;
+  if (!/[a-z]/.test(pw) || !/[A-Z]/.test(pw)) return "Use letras maiúsculas e minúsculas.";
+  if (!/[0-9]/.test(pw)) return "Inclua pelo menos um número.";
+  if (!/[^A-Za-z0-9]/.test(pw)) return "Inclua pelo menos um símbolo.";
+  return null;
+}
