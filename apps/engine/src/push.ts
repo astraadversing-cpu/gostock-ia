@@ -40,6 +40,30 @@ export class Pusher {
     this.ready = true;
   }
 
+  /**
+   * Periodic "everything is running" note. Sent straight to the devices (not stored as an alert),
+   * with a fixed tag so each one replaces the previous on the lock screen.
+   */
+  async sendStatus(userId: string, note: StatusNote): Promise<number> {
+    if (!this.ready) return 0;
+    const { data: subs } = await this.db.from("push_subscriptions").select("id,endpoint,p256dh,auth").eq("user_id", userId);
+    let n = 0;
+    for (const s of subs ?? []) {
+      try {
+        await webpush.sendNotification(
+          { endpoint: s.endpoint as string, keys: { p256dh: s.p256dh as string, auth: s.auth as string } },
+          JSON.stringify({ title: note.title, body: note.body, tag: "gostock-status", url: "/" }),
+          { TTL: 600, urgency: note.ok ? "low" : "normal", timeout: 10_000 },
+        );
+        n++;
+        await this.db.from("push_subscriptions").update({ last_ok_at: new Date().toISOString() }).eq("id", s.id);
+      } catch (e) {
+        this.log("warn", "falha no aviso de status", { code: (e as { statusCode?: number }).statusCode });
+      }
+    }
+    return n;
+  }
+
   async flush() {
     if (!this.ready) return;
     const { data: alerts } = await this.db
@@ -88,6 +112,16 @@ export class Pusher {
       }
     }
   }
+}
+
+export interface StatusNote {
+  ok: boolean;
+  title: string;
+  body: string;
+}
+
+export interface PusherStatus {
+  sendStatus(userId: string, note: StatusNote): Promise<number>;
 }
 
 function urlFor(type: string) {

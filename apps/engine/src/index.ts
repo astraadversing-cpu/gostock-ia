@@ -15,7 +15,7 @@ import { Executor } from "./executor.ts";
 import { Source } from "./http.ts";
 import { Pusher } from "./push.ts";
 
-const VERSION = "0.7.0";
+const VERSION = "0.7.1";
 const WORKER_ID = process.env.WORKER_ID ?? "engine-1";
 const COMMAND_POLL_MS = 2_000;
 
@@ -273,6 +273,48 @@ try {
 } catch (e) {
   log("error", "notificações push indisponíveis", { error: (e as Error).message });
 }
+// Status note every 10 min on the lock screen: proves the engine, agents and wallet are alive.
+// If it stops arriving, the engine itself is down — that silence is the alarm.
+let lastAnalyzed = 0;
+async function statusNote() {
+  const owner = wallet.owner;
+  if (!owner || !pusher.ready) return;
+  const { data: s } = await supabase.from("settings").select("mode,trading_enabled,real_trading_unlocked").eq("user_id", owner).single();
+  const analyzed = titan ? titan.stats.analyzed - lastAnalyzed : 0;
+  lastAnalyzed = titan?.stats.analyzed ?? 0;
+  const issues: string[] = [];
+  if (!s?.trading_enabled) issues.push("bot PARADO (novas entradas bloqueadas)");
+  if (titan?.stats.blocked) issues.push(`entradas em espera: ${titan.stats.blocked}`);
+  if (wallet.reconciled === false) issues.push("carteira DIVERGENTE da blockchain");
+  if (!analyst.enabled) issues.push("IA indisponível");
+  if (!titan) issues.push("Hunter desligado");
+  const snapAge = market.lastSnapshotAt ? (Date.now() - Date.parse(market.lastSnapshotAt)) / 1000 : Infinity;
+  if (snapAge > 300) issues.push("dados de mercado atrasados");
+  if (lastError) issues.push(`último erro: ${lastError.slice(0, 80)}`);
+
+  let equity: string = "—";
+  if (wallet.ready) {
+    const l = await wallet.ledger();
+    const { data: pos } = await supabase.from("positions").select("last_value_usd,cost_basis_usd").neq("mode", "paper").in("status", ["open", "closing", "exit_stuck"]);
+    const posValue = (pos ?? []).reduce((a, p) => a + Number(p.last_value_usd ?? p.cost_basis_usd ?? 0), 0);
+    const total = (l["available:USDC"] ?? 0) + posValue + (fx.sol_usd != null ? (l["available:SOL"] ?? 0) * fx.sol_usd : 0);
+    equity = `US$ ${total.toFixed(2)}${fx.usd_brl != null ? ` (R$ ${(total * fx.usd_brl).toFixed(2)})` : ""}`;
+  }
+  const mode = s?.mode === "autonomous" ? "Autônomo" : s?.mode === "assisted" ? "Assistido" : "Paper";
+  const hhmm = new Date().toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" });
+  const lines = [
+    `${mode}${s?.real_trading_unlocked && s?.mode !== "paper" ? " · dinheiro real" : ""} · ${titan?.openPositions ?? 0} posição(ões) · hoje ${titan?.stats.enteredToday ?? 0} entrada(s)`,
+    `Hunter ${analyzed} análises/10 min · Risco ok · IA ${analyst.enabled ? "ativa" : "fora"} · Execução ${modules?.execution ? "pronta" : "fora"}`,
+    `Patrimônio ${equity} · carteira ${wallet.reconciled ? "conferida" : "conferindo"}`,
+  ];
+  const ok = issues.length === 0;
+  await pusher.sendStatus(owner, {
+    ok,
+    title: ok ? `✅ GoStock.IA ativo · ${hhmm}` : `⚠️ GoStock.IA precisa de atenção · ${hhmm}`,
+    body: ok ? lines.join("\n") : [...issues, ...lines].join("\n"),
+  });
+}
+
 // FX + SOL price (also proves the Jupiter key every 5 min)
 loop(refreshFx, 300_000, "fx");
 // Stage 5: custody — wallet, deposits, reconciliation, withdrawals
@@ -306,3 +348,5 @@ if (titan && jupiter) {
   log("warn", "JUPITER_API_KEY ausente: Hunter, paper e execução desligados");
 }
 setTimeout(() => loop(() => market.prune(), 3_600_000, "market.prune"), 120_000);
+// First status note 2 min after start (agents warmed up), then every 10 min.
+setTimeout(() => loop(statusNote, 600_000, "status.note"), 120_000);
