@@ -86,7 +86,7 @@ export class SolanaRpc {
   }
 
   transaction(signature: string, commitment: "finalized" | "confirmed" = "finalized") {
-    return this.call<ParsedTx | null>("getTransaction", [signature, { encoding: "jsonParsed", commitment, maxSupportedTransactionVersion: 0 }]);
+    return this.call<ParsedTx | null>("getTransaction", [signature, { encoding: "jsonParsed", commitment, maxSupportedTransactionVersion: 1 }]);
   }
 
   /** Raw page of signatures with block times (newest first), up to 1000 per call. */
