@@ -48,6 +48,20 @@ const titan = jupiter ? new Titan(supabase, jupiter, analyst, (level, msg, extra
 const fxSource = new Source("fx", 2_000, 8_000);
 const fx: NonNullable<WorkerInfo["fx"]> = { usd_brl: null, sol_usd: null, at: null, source: "AwesomeAPI (USD-BRL) · Jupiter (SOL)" };
 let lastError: string | null = null;
+let lastErrorAt = 0;
+/** Failures per loop in the last 10 min: one timeout on a public API is noise, repeated failures are a problem. */
+const recentFailures = new Map<string, number[]>();
+function noteFailure(name: string) {
+  const now = Date.now();
+  const list = (recentFailures.get(name) ?? []).filter((t) => now - t < 600_000);
+  list.push(now);
+  recentFailures.set(name, list);
+  lastErrorAt = now;
+}
+function persistentFailures(): string[] {
+  const now = Date.now();
+  return [...recentFailures.entries()].filter(([, ts]) => ts.filter((t) => now - t < 600_000).length >= 3).map(([n]) => n);
+}
 let stopping = false;
 
 const modules: WorkerInfo["modules"] = {
@@ -77,7 +91,7 @@ async function beat(status: string) {
     protecting: (titan?.openPositions ?? 0) > 0,
     wallet: wallet.info(),
     fx,
-    last_error: lastError,
+    last_error: lastError && Date.now() - lastErrorAt < 600_000 ? lastError : null,
     hunter: titan ? { ...titan.stats, ai_model: analyst.model, ai_status: analyst.enabled ? "ativo" : analyst.disabledReason } : undefined,
     market: {
       tracked: market.trackedCount,
@@ -234,6 +248,7 @@ function loop(fn: () => Promise<void>, everyMs: number, name: string) {
       await fn();
     } catch (e) {
       lastError = `${name}: ${(e as Error).message}`;
+      noteFailure(name);
       log("error", `erro no ciclo ${name}`, { error: (e as Error).message });
     }
     if (!stopping) setTimeout(run, everyMs);
@@ -290,7 +305,8 @@ async function statusNote() {
   if (!titan) issues.push("Hunter desligado");
   const snapAge = market.lastSnapshotAt ? (Date.now() - Date.parse(market.lastSnapshotAt)) / 1000 : Infinity;
   if (snapAge > 300) issues.push("dados de mercado atrasados");
-  if (lastError) issues.push(`último erro: ${lastError.slice(0, 80)}`);
+  const failing = persistentFailures();
+  if (failing.length) issues.push(`falhas repetidas em: ${failing.join(", ")}`);
 
   let equity: string = "—";
   if (wallet.ready) {
