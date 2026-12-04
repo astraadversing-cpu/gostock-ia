@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "node --env-file=.env --experimental-strip-types src/index.ts",
-    "build": "esbuild src/index.ts --bundle --platform=node --target=node22 --format=esm --outfile=dist/index.js --external:@supabase/supabase-js --external:@solana/web3.js --external:@solana/spl-token --external:bs58 --banner:js=\"import{createRequire}from'module';const require=createRequire(import.meta.url);\"",
+    "build": "esbuild src/index.ts --bundle --platform=node --target=node22 --format=esm --outfile=dist/index.js --external:@supabase/supabase-js --external:@solana/web3.js --external:@solana/spl-token --external:bs58 --external:web-push --banner:js=\"import{createRequire}from'module';const require=createRequire(import.meta.url);\"",
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-transform-types --no-warnings --test src/*.test.ts"
@@ -14,11 +14,13 @@
     "@solana/spl-token": "^0.4.15",
     "@solana/web3.js": "^1.99.0",
     "@supabase/supabase-js": "^2.49.4",
-    "bs58": "^6.0.0"
+    "bs58": "^6.0.0",
+    "web-push": "^3.6.7"
   },
   "devDependencies": {
     "@gostock/core": "workspace:*",
     "@types/node": "^22.13.0",
+    "@types/web-push": "^3.6.4",
     "esbuild": "^0.25.0",
     "typescript": "^5.7.3"
   }

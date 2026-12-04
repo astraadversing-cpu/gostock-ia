@@ -13,8 +13,9 @@ import { SolanaRpc } from "./solana.ts";
 import { WalletService } from "./wallet.ts";
 import { Executor } from "./executor.ts";
 import { Source } from "./http.ts";
+import { Pusher } from "./push.ts";
 
-const VERSION = "0.5.0";
+const VERSION = "0.6.0";
 const WORKER_ID = process.env.WORKER_ID ?? "engine-1";
 const COMMAND_POLL_MS = 2_000;
 
@@ -264,6 +265,14 @@ loop(() => market.discover(), 60_000, "market.discover");
 setTimeout(() => loop(() => market.snapshot(), 60_000, "market.snapshot"), 15_000);
 setTimeout(() => loop(() => market.checkRisk(), 20_000, "market.risk"), 30_000);
 loop(() => market.flushSourceStats([analyst.source, rpc.source, fxSource, ...(jupiter ? [jupiter.source] : [])]), 30_000, "market.sources");
+// Lock-screen notifications (Web Push) for every new alert
+const pusher = new Pusher(supabase, (level, msg, extra) => log(level, msg, extra));
+try {
+  await pusher.init();
+  loop(() => pusher.flush(), 3_000, "push");
+} catch (e) {
+  log("error", "notificações push indisponíveis", { error: (e as Error).message });
+}
 // FX + SOL price (also proves the Jupiter key every 5 min)
 loop(refreshFx, 300_000, "fx");
 // Stage 5: custody — wallet, deposits, reconciliation, withdrawals

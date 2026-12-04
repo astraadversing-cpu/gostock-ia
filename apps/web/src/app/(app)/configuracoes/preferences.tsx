@@ -1,5 +1,6 @@
 "use client";
 
+import { PushSetup } from "./push-setup";
 import { useState } from "react";
 import type { MotionLevel, SoundCategory, SoundCue, UiPrefs } from "@gostock/core";
 import { Bell, LayoutDashboard, Sparkles, Volume2 } from "lucide-react";
@@ -125,6 +126,7 @@ export function Preferences() {
               }}
             />
           </Row>
+          <PushSetup />
         </Panel>
 
         <Panel title="Painéis do Terminal" icon={LayoutDashboard}>

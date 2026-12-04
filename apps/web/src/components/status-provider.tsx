@@ -118,6 +118,11 @@ export function StatusProvider({ initialPrefs, children }: { initialPrefs: UiPre
     document.documentElement.dataset.motion = prefs.motion;
   }, [prefs]);
 
+  // Service worker for lock-screen notifications (registered early so the permission tap is a direct gesture).
+  useEffect(() => {
+    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+  }, []);
+
   // Browsers need a gesture before audio: if sound is on, the first tap anywhere re-enables it.
   useEffect(() => {
     if (!prefs.sound.enabled) return;
