@@ -10,7 +10,7 @@ import { Analyst } from "./ai.ts";
 import { Jupiter } from "./jupiter.ts";
 import { Titan } from "./titan.ts";
 
-const VERSION = "0.3.0";
+const VERSION = "0.3.1";
 const WORKER_ID = process.env.WORKER_ID ?? "engine-1";
 const COMMAND_POLL_MS = 2_000;
 
@@ -191,7 +191,16 @@ loop(() => market.flushSourceStats([analyst.source, ...(jupiter ? [jupiter.sourc
 await analyst.init();
 modules.ai = analyst.enabled;
 log("info", "analista de IA", { model: analyst.model, status: analyst.disabledReason ?? "ativo" });
-if (titan) {
+if (titan && jupiter) {
+  // Health probe: quote US$ 1 → SOL every 10 min so the Jupiter key is proven even with no candidates.
+  loop(async () => {
+    try {
+      const q = await jupiter.buyQuote("So11111111111111111111111111111111111111112", 1);
+      log("info", "jupiter ok", { lamports_por_usd: q.outAmount, router: q.router });
+    } catch (e) {
+      log("warn", "jupiter indisponível", { error: (e as Error).message });
+    }
+  }, 600_000, "jupiter.health");
   setTimeout(() => loop(() => titan.hunt(), 60_000, "titan.hunt"), 45_000);
   loop(() => titan.manage(), 30_000, "titan.manage");
 } else {
