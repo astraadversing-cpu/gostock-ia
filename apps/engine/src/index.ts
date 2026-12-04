@@ -211,10 +211,10 @@ async function runAsyncCommand(cmd: CommandRow) {
 }
 
 async function refreshFx() {
-  // USD-BRL: AwesomeAPI first, ExchangeRate-API as fallback. Null if both fail — never invented.
+  // USD-BRL: ExchangeRate-API first (AwesomeAPI rate-limits shared server IPs), AwesomeAPI as fallback. Null if both fail — never invented.
   const sources: [string, string, (r: unknown) => number][] = [
-    ["AwesomeAPI", "https://economia.awesomeapi.com.br/json/last/USD-BRL", (r) => Number((r as { USDBRL?: { bid?: string } })?.USDBRL?.bid)],
     ["ExchangeRate-API", "https://open.er-api.com/v6/latest/USD", (r) => Number((r as { rates?: { BRL?: number } })?.rates?.BRL)],
+    ["AwesomeAPI", "https://economia.awesomeapi.com.br/json/last/USD-BRL", (r) => Number((r as { USDBRL?: { bid?: string } })?.USDBRL?.bid)],
   ];
   for (const [name, url, pick] of sources) {
     try {

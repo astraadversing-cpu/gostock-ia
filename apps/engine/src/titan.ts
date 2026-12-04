@@ -561,12 +561,22 @@ export class Titan {
     return null;
   }
 
+  private blockSince = 0;
+  private blockAlerted: string | null = null;
+
+  /** Alerts only when a block persists 3+ min (a restart waiting for the first reconciliation is not news). */
   private async noteBlock(reason: string | null) {
-    if (reason !== this.stats.blocked && reason) {
+    if (reason !== this.stats.blocked) this.blockSince = Date.now();
+    this.stats.blocked = reason;
+    if (!reason) {
+      this.blockAlerted = null;
+      return;
+    }
+    if (this.blockAlerted !== reason && Date.now() - this.blockSince >= 180_000) {
+      this.blockAlerted = reason;
       await this.alert("warning", "CAPITAL_PROTECTION", "ENTRADAS REAIS EM ESPERA", `O bot está ligado em modo real, mas não abrirá posições: ${reason}.`, { reason });
       this.log("warn", "entradas reais bloqueadas", { reason });
     }
-    this.stats.blocked = reason;
   }
 
   async realPortfolio(): Promise<PortfolioState> {
