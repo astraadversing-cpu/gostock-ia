@@ -80,6 +80,7 @@ test("Risk Guardian vetoes dangerous, stale, unverified, extended and over-limit
   assert.deepEqual(preQuoteVetoes("A", strong, port(), limits), []);
   assert.ok(preQuoteVetoes("A", { ...strong, riskLevel: "danger" }, port(), limits).length);
   assert.ok(preQuoteVetoes("A", { ...strong, riskLevel: "unknown" }, port(), limits).length);
+  assert.ok(preQuoteVetoes("A", { ...strong, lpUnlocked: true }, port(), limits).some((x) => x.includes("destravada")));
   assert.ok(preQuoteVetoes("A", { ...strong, snapshotAgeS: 400 }, port(), limits).length);
   assert.ok(preQuoteVetoes("A", { ...strong, extension: 0.7 }, port(), limits).length);
   assert.ok(preQuoteVetoes("A", strong, port({ openMints: new Set(["A"]) }), limits).length);

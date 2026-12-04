@@ -94,6 +94,7 @@ const ALERT_CUES: Record<string, { cue: SoundCue; category: SoundCategory }> = {
   RISK_CRITICAL: { cue: "risk", category: "risk" },
   CAPITAL_PROTECTION: { cue: "risk", category: "risk" },
   EXECUTION_FAILED: { cue: "risk", category: "risk" },
+  EMERGENCY_EXIT: { cue: "risk", category: "risk" },
   BOT_STARTED: { cue: "bot_start", category: "system" },
   BOT_STOPPED: { cue: "bot_stop", category: "system" },
   // Simulated trades get a neutral tap, never the profit/loss sounds of real executions.

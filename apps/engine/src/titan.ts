@@ -41,6 +41,8 @@ export const REAL_MAX_TRADE_USD = 10;
 const MIN_SOL_FOR_FEES = 0.015;
 const APPROVAL_WINDOW_MS = 90_000;
 const MAX_EXIT_FAILURES = 5;
+/** manage() cycles in a row without a sell quote before an emergency exit is attempted anyway. */
+const EMERGENCY_QUOTE_MISSES = 3;
 
 type RealMode = "assisted" | "autonomous";
 interface EntryPlan {
@@ -81,6 +83,8 @@ export class Titan {
   private ownerId: string | null = null;
   private busyPositions = new Set<string>();
   private exitFailures = new Map<string, number>();
+  /** Consecutive manage() cycles without a Jupiter sell quote, per real position. */
+  private quoteFailures = new Map<string, number>();
   private lastTracked = new Map<string, number>();
   /** Smart-money context (information only) and a direct price lookup for untracked tokens. */
   smartBuyers: ((minutes: number) => Promise<Map<string, number>>) | null = null;
@@ -444,8 +448,22 @@ export class Titan {
       let value: number;
       try {
         value = (await this.jupiter.sellValueUsd(p.mint as string, toAtomic(p.qty))).usd;
+        this.quoteFailures.delete(p.id as string);
       } catch (e) {
-        this.log("warn", "sem cotação de saída para posição paper", { symbol: p.symbol, error: (e as Error).message });
+        const misses = (this.quoteFailures.get(p.id as string) ?? 0) + 1;
+        this.quoteFailures.set(p.id as string, misses);
+        this.log("warn", "sem cotação de saída", { symbol: p.symbol, misses, error: (e as Error).message });
+        // No quote usually means the pool is being drained. Don't sit blind: try to get out.
+        const entryLiq = Number(p.entry_liquidity_usd ?? 0);
+        const liqCollapsed = t.liquidityUsd != null && entryLiq > 0 && t.liquidityUsd < 0.8 * entryLiq;
+        const turnedDanger = t.riskLevel === "danger" && p.entry_risk_level !== "danger";
+        if (isReal && (liqCollapsed || turnedDanger || misses >= EMERGENCY_QUOTE_MISSES)) {
+          const why = liqCollapsed ? "liquidez caiu" : turnedDanger ? "RugCheck passou a apontar risco crítico" : `${misses} ciclos sem cotação`;
+          if (misses === 1 || misses === EMERGENCY_QUOTE_MISSES) {
+            await this.alert("warning", "EMERGENCY_EXIT", "SAÍDA DE EMERGÊNCIA", `${p.symbol ?? t.mint.slice(0, 6)}: sem cotação de venda na Jupiter (${why}). Tentando vender a posição inteira.`, { position_id: p.id });
+          }
+          await this.sellReal(p, t, 1, `saída de emergência: sem cotação (${why})`);
+        }
         continue;
       }
       const sellsDominant = (t.sellsM5 ?? 0) > (t.buysM5 ?? 0) ? Number(p.sells_dominant_count) + 1 : 0;

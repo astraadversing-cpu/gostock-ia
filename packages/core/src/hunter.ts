@@ -16,7 +16,7 @@ export interface TokenState {
   snapshotAt: string | null;
   riskLevel: "ok" | "warn" | "danger" | "unknown" | null;
   riskCheckedAt: string | null;
-  /** RugCheck's only "danger" is unlocked LP: allowed with half size (see effectiveRisk). */
+  /** RugCheck's only "danger" is unlocked LP (see effectiveRisk): blocks new entries. */
   lpUnlocked?: boolean;
 }
 
@@ -174,7 +174,7 @@ export function effectiveRisk(level: TokenState["riskLevel"], flags: { name: str
 /** Score from which a position gets full size; between STRONG_SCORE and this, half size. */
 export const FULL_SIZE_SCORE = 75;
 
-/** Conviction sizing: half size for borderline scores or unlocked LP, full otherwise. */
+/** Conviction sizing: half size for borderline scores, full otherwise (unlocked LP is now vetoed at entry). */
 export function convictionMultiplier(score: number, lpUnlocked: boolean): number {
   return score < FULL_SIZE_SCORE || lpUnlocked ? 0.5 : 1;
 }
@@ -194,6 +194,8 @@ export function preQuoteVetoes(mint: string, f: Features, p: PortfolioState, l: 
   const v: string[] = [];
   if (f.riskLevel === "danger") v.push("RugCheck aponta risco crítico");
   if (f.riskLevel == null || f.riskLevel === "unknown") v.push("risco do token ainda não verificado");
+  // Owner rule (dez/2026): pools with unlocked LP can be drained by the creator at any time (NOF rug). No entries.
+  if (f.lpUnlocked) v.push("liquidez do pool destravada (criador pode retirar a qualquer momento)");
   if ((f.liquidityUsd ?? 0) < ENTRY_GATES.minLiquidityUsd) v.push(`liquidez abaixo de US$ ${ENTRY_GATES.minLiquidityUsd / 1000} mil`);
   if (f.snapshotAgeS == null || f.snapshotAgeS > ENTRY_GATES.maxSnapshotAgeS) v.push("dados de mercado desatualizados");
   if (f.extension != null && f.extension > ENTRY_GATES.maxExtension) v.push(`preço mais de ${Math.round(ENTRY_GATES.maxExtension * 100)}% acima da média da última hora`);
