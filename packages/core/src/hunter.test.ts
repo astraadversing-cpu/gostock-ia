@@ -81,7 +81,7 @@ test("Risk Guardian vetoes dangerous, stale, unverified, extended and over-limit
   assert.deepEqual(preQuoteVetoes("A", strong, port(), limits), []);
   assert.ok(preQuoteVetoes("A", { ...strong, riskLevel: "danger" }, port(), limits).length);
   assert.ok(preQuoteVetoes("A", { ...strong, riskLevel: "unknown" }, port(), limits).length);
-  assert.ok(preQuoteVetoes("A", { ...strong, lpUnlocked: true }, port(), limits).some((x) => x.includes("destravada")));
+  assert.ok(!preQuoteVetoes("A", { ...strong, lpUnlocked: true }, port(), limits).some((x) => x.includes("destravada")));
   assert.ok(preQuoteVetoes("A", strong, port({ cooldownMints: new Set(["A"]) }), limits).some((x) => x.includes("quarentena")));
   assert.ok(preQuoteVetoes("A", { ...strong, snapshotAgeS: 400 }, port(), limits).length);
   assert.ok(preQuoteVetoes("A", { ...strong, extension: 0.7 }, port(), limits).length);
@@ -140,14 +140,25 @@ const pos = (over: Partial<OpenPosition> = {}): OpenPosition => ({
 });
 
 test("exit: initial stop, trailing, partials", () => {
-  assert.equal(evaluateExit(pos(), 8.9, token(), now).action, "exit");
-  assert.equal(evaluateExit(pos(), 9.5, token(), now).action, "hold");
-  const p = evaluateExit(pos(), 14.2, token(), now);
+  // small position (US$ 2) so the US$ 2 profit target stays out of the way
+  const small = (over: Partial<OpenPosition> = {}) => pos({ costBasisUsd: 2, peakValueUsd: 2, ...over });
+  assert.equal(evaluateExit(small(), 1.78, token(), now).action, "exit");
+  assert.equal(evaluateExit(small(), 1.9, token(), now).action, "hold");
+  const p = evaluateExit(small(), 2.84, token(), now);
   assert.equal(p.action, "partial");
-  // after a +60% peak, a fall to +45% hits the trailing stop (peak − 10%)
-  assert.equal(evaluateExit(pos({ peakValueUsd: 16, partials: 1 }), 14.4, token(), now).action, "exit");
+  // after a +60% peak, a fall to +44% hits the trailing stop (peak − 10%)
+  assert.equal(evaluateExit(small({ peakValueUsd: 3.2, partials: 1 }), 2.88, token(), now).action, "exit");
   // trailing never lets a +20% winner turn into a loss: floor at +2%
-  assert.equal(evaluateExit(pos({ peakValueUsd: 12.1, partials: 0 }), 10.1, token(), now).action, "exit");
+  assert.equal(evaluateExit(small({ peakValueUsd: 2.42, partials: 0 }), 2.02, token(), now).action, "exit");
+});
+
+test("exit: US$ 2 net profit target sells everything", () => {
+  const d = evaluateExit(pos(), 12.1, token(), now);
+  assert.equal(d.action, "exit");
+  assert.match((d as { reason: string }).reason, /lucro-alvo/);
+  // entry fee and earlier partial results count toward the target
+  assert.equal(evaluateExit(pos({ realizedUsd: -0.2 }), 12.1, token(), now).action, "hold");
+  assert.equal(evaluateExit(pos({ costBasisUsd: 1, peakValueUsd: 2.2, partials: 1, realizedUsd: 1.5 }), 1.6, token(), now).action, "exit");
 });
 
 test("exit: liquidity pull and new critical risk exit immediately", () => {

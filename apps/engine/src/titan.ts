@@ -487,6 +487,7 @@ export class Titan {
         openedAt: p.opened_at as string,
         stopDistance: Number(p.stop_distance ?? 0.15),
         entryRiskLevel: (p.entry_risk_level as TokenState["riskLevel"]) ?? null,
+        realizedUsd: Number(p.realized_pnl_usd ?? 0),
       };
       const d = evaluateExit(open, value, t, now);
       await this.db

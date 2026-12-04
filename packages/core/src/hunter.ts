@@ -176,7 +176,7 @@ export function effectiveRisk(level: TokenState["riskLevel"], flags: { name: str
 /** Score from which a position gets full size; between STRONG_SCORE and this, half size. */
 export const FULL_SIZE_SCORE = 75;
 
-/** Conviction sizing: half size for borderline scores, full otherwise (unlocked LP is now vetoed at entry). */
+/** Conviction sizing: half size for borderline scores or unlocked LP, full otherwise. */
 export function convictionMultiplier(score: number, lpUnlocked: boolean): number {
   return score < FULL_SIZE_SCORE || lpUnlocked ? 0.5 : 1;
 }
@@ -208,8 +208,8 @@ export function preQuoteVetoes(mint: string, f: Features, p: PortfolioState, l: 
   const v: string[] = [];
   if (f.riskLevel === "danger") v.push("RugCheck aponta risco crítico");
   if (f.riskLevel == null || f.riskLevel === "unknown") v.push("risco do token ainda não verificado");
-  // Owner rule (dez/2026): pools with unlocked LP can be drained by the creator at any time (NOF rug). No entries.
-  if (f.lpUnlocked) v.push("liquidez do pool destravada (criador pode retirar a qualquer momento)");
+  // Owner rule (dez/2026): unlocked LP is a risk the owner accepts. No veto; such entries get half size (convictionMultiplier)
+  // and the emergency exit still sells when the sell quote disappears.
   if ((f.liquidityUsd ?? 0) < ENTRY_GATES.minLiquidityUsd) v.push(`liquidez abaixo de US$ ${ENTRY_GATES.minLiquidityUsd / 1000} mil`);
   if (f.snapshotAgeS == null || f.snapshotAgeS > ENTRY_GATES.maxSnapshotAgeS) v.push("dados de mercado desatualizados");
   if (f.extension != null && f.extension > ENTRY_GATES.maxExtension) v.push(`preço mais de ${Math.round(ENTRY_GATES.maxExtension * 100)}% acima da média da última hora`);
@@ -263,7 +263,12 @@ export interface OpenPosition {
   openedAt: string;
   stopDistance: number;
   entryRiskLevel: TokenState["riskLevel"];
+  /** Net result already booked on this position (entry fee, partial sales). */
+  realizedUsd?: number;
 }
+
+/** Owner rule (dez/2026): once a trade is up at least this much (net), sell it all and look for the next token. */
+export const TAKE_PROFIT_USD = 2;
 
 export type ExitDecision =
   | { action: "hold"; stopRet: number }
@@ -280,6 +285,8 @@ export function evaluateExit(pos: OpenPosition, valueUsd: number, t: TokenState,
 
   if (t.riskLevel === "danger" && pos.entryRiskLevel !== "danger") return { action: "exit", reason: "RugCheck passou a apontar risco crítico", stopRet };
   if (t.liquidityUsd != null && t.liquidityUsd < 0.8 * pos.entryLiquidityUsd) return { action: "exit", reason: "liquidez caiu mais de 20% desde a entrada", stopRet };
+  const netProfit = (pos.realizedUsd ?? 0) + valueUsd - pos.costBasisUsd;
+  if (netProfit >= TAKE_PROFIT_USD) return { action: "exit", reason: `lucro-alvo atingido: +US$ ${netProfit.toFixed(2)} (meta US$ ${TAKE_PROFIT_USD})`, stopRet };
   if (ret <= stopRet) return { action: "exit", reason: trailing ? "trailing stop atingido" : "stop inicial atingido", stopRet };
 
   if (pos.partials === 0 && ret >= 0.4) return { action: "partial", fraction: 1 / 3, reason: "realização parcial em +40%", stopRet };
