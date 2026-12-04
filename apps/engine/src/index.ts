@@ -110,6 +110,7 @@ async function beat(status: string) {
   });
   if (error) {
     lastError = `heartbeat: ${error.message}`;
+    noteFailure("heartbeat");
     log("error", "falha ao gravar heartbeat", { error: error.message });
   }
 }
@@ -128,6 +129,7 @@ async function processCommands() {
     .limit(20);
   if (error) {
     lastError = `commands: ${error.message}`;
+    noteFailure("commands");
     log("error", "falha ao ler comandos", { error: error.message });
     return;
   }
@@ -268,6 +270,7 @@ process.on("SIGTERM", () => void shutdown("SIGTERM"));
 process.on("SIGINT", () => void shutdown("SIGINT"));
 process.on("unhandledRejection", (e) => {
   lastError = `unhandled: ${String(e)}`;
+  noteFailure("unhandled");
   log("error", "promise rejeitada sem tratamento", { error: String(e) });
 });
 
@@ -339,6 +342,7 @@ try {
 } catch (e) {
   wallet.status = "error";
   lastError = `wallet: ${(e as Error).message}`;
+  noteFailure("wallet");
   log("error", "falha ao iniciar carteira", { error: (e as Error).message });
 }
 modules.wallet = wallet.ready;
