@@ -17,6 +17,7 @@ import {
   Wifi,
   WifiOff,
   type LucideIcon,
+  Crosshair,
 } from "lucide-react";
 import { Logo } from "./logo";
 import { ApprovalBanner } from "./approval-banner";
@@ -29,6 +30,7 @@ const NAV: { href: string; label: string; icon: LucideIcon; mobile?: boolean }[]
   { href: "/mercado", label: "Mercado", icon: Radar, mobile: true },
   { href: "/operacoes", label: "Operações", icon: BriefcaseBusiness, mobile: true },
   { href: "/agentes", label: "Agentes", icon: Network },
+  { href: "/smart", label: "Smart Money", icon: Crosshair },
   { href: "/carteira", label: "Carteira", icon: Wallet, mobile: true },
   { href: "/alertas", label: "Alertas", icon: Bell },
   { href: "/configuracoes", label: "Ajustes", icon: Settings, mobile: true },

@@ -85,8 +85,26 @@ export class SolanaRpc {
     return r.value.map((v) => ({ address: v.pubkey, program: v.account.owner, amount: v.account.data.parsed.info.tokenAmount.amount }));
   }
 
-  transaction(signature: string) {
-    return this.call<ParsedTx | null>("getTransaction", [signature, { encoding: "jsonParsed", commitment: "finalized", maxSupportedTransactionVersion: 0 }]);
+  transaction(signature: string, commitment: "finalized" | "confirmed" = "finalized") {
+    return this.call<ParsedTx | null>("getTransaction", [signature, { encoding: "jsonParsed", commitment, maxSupportedTransactionVersion: 0 }]);
+  }
+
+  /** Raw page of signatures with block times (newest first), up to 1000 per call. */
+  signaturePage(address: string, opts: { before?: string | null; limit?: number; commitment?: "finalized" | "confirmed" } = {}) {
+    return this.call<{ signature: string; err: unknown; slot: number; blockTime: number | null }[]>("getSignaturesForAddress", [
+      address,
+      { limit: opts.limit ?? 1000, commitment: opts.commitment ?? "finalized", ...(opts.before ? { before: opts.before } : {}) },
+    ]);
+  }
+
+  /** WebSocket endpoint of the same provider (Helius: https → wss). Null for the public RPC. */
+  get wsUrl(): string | null {
+    if (this.url.includes("mainnet-beta")) return null;
+    return this.url.replace(/^https:/, "wss:");
+  }
+
+  get isDedicated() {
+    return !this.url.includes("mainnet-beta");
   }
 
   latestBlockhash() {

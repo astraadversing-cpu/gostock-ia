@@ -1,0 +1,50 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { classifyWallet, profileTrades, tradeFromTx, WSOL_MINT, type Trade } from "./smart-core.ts";
+import type { ParsedTx } from "./solana.ts";
+
+const W = "Wa11et1111111111111111111111111111111111111";
+const MEME = "Meme111111111111111111111111111111111111111";
+
+function tx(preSol: number, postSol: number, pre: [string, string][], post: [string, string][], err: unknown = null): ParsedTx {
+  const bal = (l: [string, string][]) => l.map(([mint, amount], i) => ({ accountIndex: i + 1, mint, owner: W, uiTokenAmount: { amount, decimals: 6 } }));
+  return {
+    slot: 1,
+    blockTime: 1_700_000_000,
+    meta: { err, fee: 5000, preBalances: [preSol], postBalances: [postSol], preTokenBalances: bal(pre), postTokenBalances: bal(post) },
+    transaction: { message: { accountKeys: [{ pubkey: W, signer: true }] } },
+  };
+}
+
+test("reads a SOL buy and a sell", () => {
+  const buy = tradeFromTx(tx(2e9, 1.5e9, [], [[MEME, "1000"]]), W, 60)!;
+  assert.equal(buy.side, "buy");
+  assert.ok(Math.abs(buy.sol - 0.5) < 1e-9);
+  const sell = tradeFromTx(tx(1e9, 1.8e9, [[MEME, "1000"]], []), W, 60)!;
+  assert.equal(sell.side, "sell");
+  assert.ok(Math.abs(sell.sol - 0.8) < 1e-9);
+});
+
+test("wrapped SOL counts as SOL; fee-only and failed txs are ignored", () => {
+  const viaWsol = tradeFromTx(tx(1e9, 1e9 - 5000, [[WSOL_MINT, "500000000"]], [[MEME, "10"]]), W, 60)!;
+  assert.equal(viaWsol.side, "buy");
+  assert.equal(tradeFromTx(tx(1e9, 1e9 - 5000, [], []), W, 60), null);
+  assert.equal(tradeFromTx(tx(2e9, 1.5e9, [], [[MEME, "1000"]], { err: 1 }), W, 60), null);
+});
+
+const t = (mint: string, side: "buy" | "sell", sol: number, atMin: number, amount = 100n): Trade => ({ mint, side, sol, tokenAtomic: amount, at: atMin * 60_000 });
+
+test("profile and classification", () => {
+  const trades: Trade[] = [];
+  for (let i = 0; i < 6; i++) {
+    trades.push(t(`M${i}`, "buy", 1, i * 300), t(`M${i}`, "sell", i < 4 ? 1.5 : 0.8, i * 300 + 30));
+  }
+  const p = profileTrades(trades);
+  assert.equal(p.closedTrades, 6);
+  assert.equal(p.wins, 4);
+  assert.ok(p.realizedSol > 0);
+  assert.equal(classifyWallet(p).status, "watch");
+  const sniper = profileTrades([t("A", "buy", 1, 0), t("A", "sell", 2, 0.2)]);
+  assert.equal(classifyWallet(sniper).status, "rejected");
+  assert.equal(classifyWallet({ ...p, closedTrades: 3 }).status, "candidate");
+});

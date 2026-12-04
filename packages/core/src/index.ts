@@ -81,6 +81,8 @@ export interface WorkerInfo {
     reconcile_note: string | null;
     rpc: string;
   };
+  /** Smart-money agent (information only). */
+  smart?: { enabled: boolean; ws: "off" | "connecting" | "open"; watching: number; candidates: number; buysToday: number; lastScan: string | null; parsesToday: number };
   /** Reference prices for display. Null when the source is unavailable — never invented. */
   fx?: { usd_brl: number | null; sol_usd: number | null; at: string | null; source: string };
 }

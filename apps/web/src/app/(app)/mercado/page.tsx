@@ -57,6 +57,7 @@ export default async function MarketPage({ searchParams }: { searchParams: Promi
         title="Market Radar"
         subtitle={`${tokens?.length ?? 0} memecoins monitoradas · ${known ?? 0} descobertas · dados de ${newest ? timeAgo(newest, now) : "—"}`}
       >
+        <Link href="/smart" className="chip text-[#CFFF6B] border-[#A8F02E]/40">SMART MONEY →</Link>
         {stale && tokens?.length ? <span className="chip text-[#f5a524] border-[#f5a524]/40">DADOS ATRASADOS</span> : null}
       </PageHeader>
 

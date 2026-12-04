@@ -78,9 +78,26 @@ export class MarketCollector {
   }
 
   // ---------- snapshots + tracking universe ----------
+  /** Current USD price per mint straight from DexScreener (for tokens outside the tracked set). */
+  async prices(mints: string[]): Promise<Map<string, number>> {
+    const out = new Map<string, number>();
+    for (const group of chunk([...new Set(mints)], 30)) {
+      try {
+        const body = await this.sources.dexscreener.getJson(`${DEX}/tokens/v1/solana/${group.join(",")}`);
+        for (const [m, s] of bestSnapshots(body)) if (s.priceUsd != null && s.priceUsd > 0) out.set(m, s.priceUsd);
+      } catch {
+        /* recorded in source stats */
+      }
+    }
+    return out;
+  }
+
   async snapshot() {
     const nowMs = Date.now();
     const { data: tracked, error: tErr } = await this.db.from("tokens").select("mint,low_liq_since").eq("tracked", true);
+    // Tokens just bought by watched smart-money wallets jump the queue (up to 10 extra slots).
+    const { data: pinnedRows } = await this.db.from("tokens").select("mint").eq("tracked", false).gt("smart_until", new Date(nowMs).toISOString()).limit(20);
+    const pinned = new Set((pinnedRows ?? []).map((r) => r.mint as string));
     if (tErr) throw new Error(`tokens: ${tErr.message}`);
     const { data: candidates } = await this.db
       .from("tokens")
@@ -92,7 +109,7 @@ export class MarketCollector {
       .limit(90);
 
     const trackedSet = new Map((tracked ?? []).map((t) => [t.mint as string, t.low_liq_since as string | null]));
-    const mints = [...new Set([...trackedSet.keys(), ...(candidates ?? []).map((c) => c.mint as string)])];
+    const mints = [...new Set([...trackedSet.keys(), ...pinned, ...(candidates ?? []).map((c) => c.mint as string)])];
     if (!mints.length) return;
 
     const snaps = new Map<string, Snapshot>();
@@ -109,7 +126,15 @@ export class MarketCollector {
     const rules = DEFAULT_TRACKING;
     let slots = rules.maxTracked - trackedSet.size;
     const newlyTracked = new Set<string>();
-    for (const s of rankForTracking([...snaps.values()].filter((s) => !trackedSet.has(s.mint)))) {
+    let extra = 10;
+    for (const s of [...snaps.values()].filter((x) => pinned.has(x.mint) && !trackedSet.has(x.mint))) {
+      if (extra <= 0) break;
+      if (isTrackable(s, nowMs, rules)) {
+        newlyTracked.add(s.mint);
+        extra--;
+      }
+    }
+    for (const s of rankForTracking([...snaps.values()].filter((s) => !trackedSet.has(s.mint) && !newlyTracked.has(s.mint)))) {
       if (slots <= 0) break;
       if (isTrackable(s, nowMs, rules)) {
         newlyTracked.add(s.mint);

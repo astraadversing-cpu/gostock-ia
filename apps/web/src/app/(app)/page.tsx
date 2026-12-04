@@ -47,6 +47,7 @@ export default function TerminalPage() {
           <Row k="Coletor de mercado" v={hb?.info?.modules?.market ? `${hb.info.market?.tracked ?? 0} tokens · ${timeAgo(hb.info.market?.last_snapshot_at, now)}` : "não instalado"} />
           <Row k="Hunter" v={hb?.info?.modules?.hunter ? `${hb.info.hunter?.analyzed ?? 0} análises · ${hb.info.hunter?.enteredToday ?? 0} entradas hoje` : "não instalado"} />
           <Row k="IA (OpenAI)" v={hb?.info?.hunter?.ai_model ? `${hb.info.hunter.ai_model}` : hb?.info?.hunter?.ai_status ?? "—"} />
+          <Row k="Smart Money" v={hb?.info?.smart?.enabled ? `${hb.info.smart.watching} carteiras vigiadas · ${hb.info.smart.buysToday} compras hoje` : "desligado"} />
           <Row k="Posições abertas" v={String(hb?.info?.open_positions ?? 0)} />
           <Row k="Execução" v={hb?.info?.modules?.execution ? "ativa (dinheiro real)" : "indisponível"} />
         </dl>

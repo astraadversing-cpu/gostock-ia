@@ -82,6 +82,9 @@ export class Titan {
   private busyPositions = new Set<string>();
   private exitFailures = new Map<string, number>();
   private lastTracked = new Map<string, number>();
+  /** Smart-money context (information only) and a direct price lookup for untracked tokens. */
+  smartBuyers: ((minutes: number) => Promise<Map<string, number>>) | null = null;
+  priceFallback: ((mints: string[]) => Promise<Map<string, number>>) | null = null;
 
   constructor(
     private readonly db: SupabaseClient,
@@ -205,6 +208,7 @@ export class Titan {
       return { row, t, f, pre: scoreOpportunity(f) };
     });
     this.stats.analyzed += analyzed.length;
+    const smart = this.smartBuyers ? await this.smartBuyers(15).catch(() => new Map<string, number>()) : new Map<string, number>();
 
     // Record the noteworthy analyses (score ≥ 50) so rejected setups can be audited later.
     const notable = analyzed.filter((a) => a.pre.score >= RECORD_MIN_SCORE).sort((a, b) => b.pre.score - a.pre.score);
@@ -218,7 +222,7 @@ export class Titan {
         symbol: a.row.symbol,
         score: a.pre.score,
         tier: a.pre.tier,
-        features: { ...a.f, components: a.pre.components, penalties: a.pre.penalties },
+        features: { ...a.f, components: a.pre.components, penalties: a.pre.penalties, smartBuyers15m: smart.get(a.t.mint) ?? 0 },
         decision: "rejected",
         reasons: [`score ${a.pre.score} abaixo de ${STRONG_SCORE} (forte)`],
       }).select("id").single();
@@ -280,6 +284,7 @@ export class Titan {
               volatilidade_1m: a.f.sigma1m,
               risco_rugcheck: a.f.lpUnlocked ? "liquidez desbloqueada (sem sinais de concentração de holders)" : a.f.riskLevel,
               custo_ida_volta: rt!.cost,
+              carteiras_smart_money_compraram_15min: smart.get(a.t.mint) ?? 0,
               score: final.score,
             });
             if (aiView) await this.event("market_intelligence", "vote.cast", a.row.symbol, { mint: a.t.mint, ...aiView, model: this.ai.model });
@@ -301,7 +306,7 @@ export class Titan {
           symbol: a.row.symbol,
           score: finalScore,
           tier: finalScore >= STRONG_SCORE ? "strong" : finalScore >= 60 ? "moderate" : "rejected",
-          features: { ...a.f, components: a.pre.components, penalties: a.pre.penalties },
+          features: { ...a.f, components: a.pre.components, penalties: a.pre.penalties, smartBuyers15m: smart.get(a.t.mint) ?? 0 },
           decision,
           reasons,
           analysis_ms: Date.now() - t0,
@@ -956,6 +961,19 @@ export class Titan {
     if (error) this.log("warn", "laboratório: falha ao registrar candidato", { error: error.message });
   }
 
+  /** Lab entry for a buy by watched smart-money wallets (information only, never an order). */
+  async trackSmart(mint: string, symbol: string | null, wallets: number) {
+    const bucket = wallets >= 2 ? "smart money: 2+ carteiras em 10 min" : "smart money: 1 carteira";
+    const key = `${mint}|${bucket}`;
+    if (Date.now() - (this.lastTracked.get(key) ?? 0) < 15 * 60_000) return;
+    const { data: tok } = await this.db.from("tokens").select("price_usd,snapshot_at").eq("mint", mint).maybeSingle();
+    let price = tok?.price_usd != null && tok.snapshot_at && Date.now() - Date.parse(tok.snapshot_at as string) < 180_000 ? Number(tok.price_usd) : null;
+    if (price == null && this.priceFallback) price = (await this.priceFallback([mint]).catch(() => new Map<string, number>())).get(mint) ?? null;
+    if (!price || price <= 0) return;
+    this.lastTracked.set(key, Date.now());
+    await this.db.from("candidate_outcomes").insert({ user_id: await this.owner(), mint, symbol, decision: "smart_money", bucket, entry_price: price });
+  }
+
   /** Fills 15/30/60-min returns from fresh market prices only (stale prices are skipped, never guessed). */
   async updateOutcomes() {
     const since = new Date(Date.now() - 75 * 60_000).toISOString();
@@ -971,6 +989,12 @@ export class Titan {
         .filter((p) => p.price_usd != null && p.snapshot_at && now - Date.parse(p.snapshot_at as string) < 180_000)
         .map((p) => [p.mint as string, { price: Number(p.price_usd), at: p.snapshot_at as string }]),
     );
+    const missing = [...new Set(rows.map((r) => r.mint as string))].filter((m) => !fresh.has(m));
+    if (missing.length && this.priceFallback) {
+      const got = await this.priceFallback(missing).catch(() => new Map<string, number>());
+      const at = new Date().toISOString();
+      for (const [m, p] of got) fresh.set(m, { price: p, at });
+    }
     for (const r of rows) {
       const px = fresh.get(r.mint as string);
       if (!px) continue;

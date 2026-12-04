@@ -95,6 +95,30 @@ export class Analyst {
     }
   }
 
+  /** Smart-money analyst: reads a wallet's recent numbers and flags traps (bots, insiders, bait). Advisory only. */
+  async profileWallet(input: Record<string, unknown>): Promise<{ verdict: "copiar" | "observar" | "evitar"; note: string } | null> {
+    try {
+      const text = await this.chat(
+        "Você é o analista de carteiras da GoStock.IA. Com base só nos números fornecidos de uma carteira de memecoins da Solana, " +
+          "diga se ela parece um trader consistente que vale acompanhar, se é cedo para concluir, ou se parece armadilha " +
+          "(robô de alta frequência, sniper, insider que lucra só nos próprios lançamentos, carteira-isca). Seja cético e breve, em português.",
+        JSON.stringify(input),
+        {
+          type: "object",
+          additionalProperties: false,
+          required: ["verdict", "note"],
+          properties: { verdict: { type: "string", enum: ["copiar", "observar", "evitar"] }, note: { type: "string" } },
+        },
+        12_000,
+      );
+      if (!text) return null;
+      const r = JSON.parse(text) as { verdict: "copiar" | "observar" | "evitar"; note: string };
+      return ["copiar", "observar", "evitar"].includes(r.verdict) ? { verdict: r.verdict, note: String(r.note).slice(0, 300) } : null;
+    } catch {
+      return null;
+    }
+  }
+
   /** Short plain-language explanation of a closed trade, losses included. */
   async explainExit(input: Record<string, unknown>): Promise<string | null> {
     try {

@@ -14,8 +14,9 @@ import { WalletService } from "./wallet.ts";
 import { Executor } from "./executor.ts";
 import { Source } from "./http.ts";
 import { Pusher } from "./push.ts";
+import { SmartMoney } from "./smartmoney.ts";
 
-const VERSION = "0.7.1";
+const VERSION = "0.8.0";
 const WORKER_ID = process.env.WORKER_ID ?? "engine-1";
 const COMMAND_POLL_MS = 2_000;
 
@@ -45,6 +46,12 @@ const rpc = new SolanaRpc();
 const wallet = new WalletService(supabase, rpc, (level, msg, extra) => log(level, msg, extra));
 const executor = jupiter ? new Executor(jupiter, wallet) : null;
 const titan = jupiter ? new Titan(supabase, jupiter, analyst, (level, msg, extra) => log(level, msg, extra), executor, wallet) : null;
+const smart = new SmartMoney(supabase, rpc, market, analyst, (level, msg, extra) => log(level, msg, extra));
+if (titan) {
+  titan.smartBuyers = (minutes) => smart.recentBuyers(minutes);
+  titan.priceFallback = (mints) => market.prices(mints);
+  smart.onBuy = (mint, symbol, wallets) => titan.trackSmart(mint, symbol, wallets);
+}
 const fxSource = new Source("fx", 2_000, 8_000);
 const fx: NonNullable<WorkerInfo["fx"]> = { usd_brl: null, sol_usd: null, at: null, source: "AwesomeAPI (USD-BRL) · Jupiter (SOL)" };
 let lastError: string | null = null;
@@ -90,6 +97,7 @@ async function beat(status: string) {
     executing_orders: titan?.executing ?? 0,
     protecting: (titan?.openPositions ?? 0) > 0,
     wallet: wallet.info(),
+    smart: smart.stats,
     fx,
     last_error: lastError && Date.now() - lastErrorAt < 600_000 ? lastError : null,
     hunter: titan ? { ...titan.stats, ai_model: analyst.model, ai_status: analyst.enabled ? "ativo" : analyst.disabledReason } : undefined,
@@ -236,6 +244,7 @@ async function refreshFx() {
       if (lamportsPerUsd > 0) {
         fx.sol_usd = 1e9 / lamportsPerUsd;
         wallet.solUsd = fx.sol_usd;
+        smart.solUsd = fx.sol_usd;
       }
     } catch (e) {
       log("warn", "preço SOL indisponível", { error: (e as Error).message });
@@ -325,6 +334,7 @@ async function statusNote() {
     `${mode}${s?.real_trading_unlocked && s?.mode !== "paper" ? " · dinheiro real" : ""} · ${titan?.openPositions ?? 0} posição(ões) · hoje ${titan?.stats.enteredToday ?? 0} entrada(s)`,
     `Hunter ${analyzed} análises/10 min · Risco ok · IA ${analyst.enabled ? "ativa" : "fora"} · Execução ${modules?.execution ? "pronta" : "fora"}`,
     `Patrimônio ${equity} · carteira ${wallet.reconciled ? "conferida" : "conferindo"}`,
+    ...(smart.stats.enabled ? [`Smart money: ${smart.stats.watching} carteiras vigiadas · ${smart.stats.buysToday} compras delas hoje`] : []),
   ];
   const ok = issues.length === 0;
   await pusher.sendStatus(owner, {
@@ -368,5 +378,13 @@ if (titan && jupiter) {
   log("warn", "JUPITER_API_KEY ausente: Hunter, paper e execução desligados");
 }
 setTimeout(() => loop(() => market.prune(), 3_600_000, "market.prune"), 120_000);
+// Smart Money agent (needs the dedicated RPC): discovery, profiling, real-time watch.
+if (smart.stats.enabled) {
+  setTimeout(() => loop(() => smart.refreshWatchList(), 600_000, "smart.watch"), 30_000);
+  setTimeout(() => loop(() => smart.discover(), 1_800_000, "smart.discover"), 180_000);
+  setTimeout(() => loop(() => smart.profile(), 1_200_000, "smart.profile"), 420_000);
+} else {
+  log("warn", "Smart Money desligado: precisa de SOLANA_RPC_URL dedicada");
+}
 // First status note 2 min after start (agents warmed up), then every 10 min.
 setTimeout(() => loop(statusNote, 600_000, "status.note"), 120_000);
