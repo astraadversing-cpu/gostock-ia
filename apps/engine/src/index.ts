@@ -194,15 +194,23 @@ async function runAsyncCommand(cmd: CommandRow) {
 }
 
 async function refreshFx() {
-  try {
-    const r = (await fxSource.getJson("https://economia.awesomeapi.com.br/json/last/USD-BRL", 1)) as { USDBRL?: { bid?: string } };
-    const v = Number(r?.USDBRL?.bid);
-    if (Number.isFinite(v) && v > 0) {
-      fx.usd_brl = v;
-      fx.at = new Date().toISOString();
+  // USD-BRL: AwesomeAPI first, ExchangeRate-API as fallback. Null if both fail — never invented.
+  const sources: [string, string, (r: unknown) => number][] = [
+    ["AwesomeAPI", "https://economia.awesomeapi.com.br/json/last/USD-BRL", (r) => Number((r as { USDBRL?: { bid?: string } })?.USDBRL?.bid)],
+    ["ExchangeRate-API", "https://open.er-api.com/v6/latest/USD", (r) => Number((r as { rates?: { BRL?: number } })?.rates?.BRL)],
+  ];
+  for (const [name, url, pick] of sources) {
+    try {
+      const v = pick(await fxSource.getJson(url, 1));
+      if (Number.isFinite(v) && v > 0) {
+        fx.usd_brl = v;
+        fx.at = new Date().toISOString();
+        fx.source = `${name} (USD-BRL) · Jupiter (SOL)`;
+        break;
+      }
+    } catch (e) {
+      log("warn", "cotação USD-BRL indisponível", { source: name, error: (e as Error).message });
     }
-  } catch (e) {
-    log("warn", "cotação USD-BRL indisponível", { error: (e as Error).message });
   }
   if (jupiter) {
     try {
