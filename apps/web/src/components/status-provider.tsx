@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   cueForAlert,
@@ -37,6 +38,35 @@ export interface StatusPayload {
   unreadAlerts: number;
   commands: { id: string; type: string; status: string; result: { message?: string } | null; created_at: string }[];
   approvals?: Approval[];
+  wallet?: WalletSummary | null;
+  activity?: ActivityRow[];
+}
+
+export interface WalletSummary {
+  address: string;
+  availableUsdc: number;
+  availableSol: number;
+  positionsCostUsd: number;
+  positionsValueUsd: number;
+  openPositions: number;
+  withdrawingUsdc: number;
+  withdrawingSol: number;
+  realizedUsd: number;
+  onchainSol: number | null;
+  onchainUsdc: number | null;
+  checkedAt: string | null;
+  reconciled: boolean | null;
+}
+
+export interface ActivityRow {
+  id: string;
+  kind: string;
+  memo: string;
+  at: string;
+  usdc: number;
+  sol: number;
+  positions: number;
+  realized: number;
 }
 
 export interface Approval {
@@ -65,7 +95,8 @@ interface Ctx {
 }
 
 const StatusContext = createContext<Ctx | null>(null);
-const POLL_MS = 5_000;
+// Near real time: every 3 s while the app is on screen, paused in background, immediate on return.
+const POLL_MS = 3_000;
 
 export function useStatus() {
   const c = useContext(StatusContext);
@@ -79,6 +110,8 @@ export function StatusProvider({ initialPrefs, children }: { initialPrefs: UiPre
   const [now, setNow] = useState(() => Date.now());
   const [prefs, setPrefs] = useState(initialPrefs);
   const seen = useRef<Set<string> | null>(null);
+  const inflight = useRef(false);
+  const router = useRouter();
 
   useEffect(() => {
     sound?.setPrefs(prefs.sound);
@@ -101,6 +134,8 @@ export function StatusProvider({ initialPrefs, children }: { initialPrefs: UiPre
         return;
       }
       const fresh = alerts.filter((a) => !seen.current!.has(a.id)).reverse();
+      // Something happened (deposit, buy, sell…): re-render server pages so every screen shows it now.
+      if (fresh.length) router.refresh();
       for (const a of fresh) {
         seen.current.add(a.id);
         const { cue, category } = cueForAlert(a);
@@ -110,10 +145,12 @@ export function StatusProvider({ initialPrefs, children }: { initialPrefs: UiPre
         }
       }
     },
-    [prefs.notifications.browser],
+    [prefs.notifications.browser, router],
   );
 
   const refresh = useCallback(async () => {
+    if (inflight.current) return;
+    inflight.current = true;
     try {
       const r = await fetch("/api/status", { cache: "no-store" });
       if (r.status === 401) {
@@ -128,18 +165,26 @@ export function StatusProvider({ initialPrefs, children }: { initialPrefs: UiPre
     } catch (e) {
       setConnError((e as Error).message);
     } finally {
+      inflight.current = false;
       setNow(Date.now());
     }
   }, [announce]);
 
   useEffect(() => {
     void refresh();
-    const t = setInterval(refresh, POLL_MS);
-    const onVis = () => document.visibilityState === "visible" && void refresh();
-    document.addEventListener("visibilitychange", onVis);
+    const t = setInterval(() => document.visibilityState === "visible" && void refresh(), POLL_MS);
+    const wake = () => document.visibilityState === "visible" && void refresh();
+    // iPhone PWA: coming back from the background fires pageshow/focus, not always visibilitychange.
+    document.addEventListener("visibilitychange", wake);
+    window.addEventListener("focus", wake);
+    window.addEventListener("pageshow", wake);
+    window.addEventListener("online", wake);
     return () => {
       clearInterval(t);
-      document.removeEventListener("visibilitychange", onVis);
+      document.removeEventListener("visibilitychange", wake);
+      window.removeEventListener("focus", wake);
+      window.removeEventListener("pageshow", wake);
+      window.removeEventListener("online", wake);
     };
   }, [refresh]);
 

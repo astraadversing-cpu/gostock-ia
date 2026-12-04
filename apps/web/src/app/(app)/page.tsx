@@ -5,6 +5,7 @@ import { INTEGRATIONS, type TradingMode } from "@gostock/core";
 import { Activity, ArrowDownToLine, ArrowUpFromLine, Bell, Bot, Cable, Database, Server, ShieldCheck } from "lucide-react";
 import { AICore } from "@/components/ai-core";
 import { BotControl } from "@/components/bot-control";
+import { ActivityPanel, WalletHero } from "@/components/live-wallet";
 import { useStatus } from "@/components/status-provider";
 import { LEVEL_DOT, Panel, timeAgo } from "@/components/ui";
 
@@ -20,18 +21,7 @@ export default function TerminalPage() {
       <section className="panel p-5 lg:col-span-2 relative overflow-hidden">
         <div className="flex flex-col sm:flex-row sm:items-center gap-6">
           <div className="flex-1">
-            <p className="panel-title">Patrimônio total</p>
-            <p className="mt-2 text-[34px] font-semibold tracking-tight text-muted">—</p>
-            <p className="text-[13px] text-muted mt-1">Nenhuma carteira conectada. Saldos reais aparecem na etapa 5, conferidos contra a blockchain.</p>
-            <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-3 text-[12px]">
-              {["Disponível", "Em posições", "Lucro realizado", "Não realizado"].map((k) => (
-                <div key={k} className="rounded-lg border border-line px-3 py-2">
-                  <p className="text-muted">{k}</p>
-                  <p className="font-mono mt-0.5 text-muted">sem dados</p>
-                </div>
-              ))}
-            </div>
-            <div className="hidden sm:flex mt-6 gap-3">
+            <WalletHero />            <div className="hidden sm:flex mt-6 gap-3">
               <Link href="/carteira" className="btn-primary inline-flex items-center gap-2">
                 <ArrowDownToLine size={16} /> DEPOSITAR
               </Link>
@@ -55,16 +45,18 @@ export default function TerminalPage() {
           <Row k="Novas entradas" v={data?.settings ? (data.settings.trading_enabled ? "liberadas" : "bloqueadas") : "—"} />
           <Row k="Dinheiro real" v={data?.settings?.real_trading_unlocked ? "desbloqueado" : "bloqueado"} />
           <Row k="Coletor de mercado" v={hb?.info?.modules?.market ? `${hb.info.market?.tracked ?? 0} tokens · ${timeAgo(hb.info.market?.last_snapshot_at, now)}` : "não instalado"} />
-          <Row k="Hunter" v={hb?.info?.modules?.hunter ? `${hb.info.hunter?.analyzed ?? 0} análises · ${hb.info.hunter?.enteredToday ?? 0} entradas paper` : "não instalado"} />
+          <Row k="Hunter" v={hb?.info?.modules?.hunter ? `${hb.info.hunter?.analyzed ?? 0} análises · ${hb.info.hunter?.enteredToday ?? 0} entradas hoje` : "não instalado"} />
           <Row k="IA (OpenAI)" v={hb?.info?.hunter?.ai_model ? `${hb.info.hunter.ai_model}` : hb?.info?.hunter?.ai_status ?? "—"} />
           <Row k="Posições abertas" v={String(hb?.info?.open_positions ?? 0)} />
-          <Row k="Execução" v={hb?.info?.modules?.execution ? "instalada" : "não instalada (etapa 6)"} />
+          <Row k="Execução" v={hb?.info?.modules?.execution ? "ativa (dinheiro real)" : "indisponível"} />
         </dl>
         <div className="mt-4">
           <BotControl />
         </div>
         <p className="text-[12px] text-muted mt-3">O STOP BOT bloqueia novas entradas no banco e no motor. Ele não vende posições sozinho; o gestor continua protegendo as abertas.</p>
       </Panel>
+
+      <ActivityPanel />
 
       {d.showHealth && (
         <Panel title="System Health" icon={Activity}>

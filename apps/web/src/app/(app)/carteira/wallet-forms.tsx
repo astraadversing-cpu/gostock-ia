@@ -77,7 +77,7 @@ export function WithdrawForm({ disabled }: { disabled: boolean }) {
       <div className="grid grid-cols-[110px_1fr] gap-2">
         <label className="field">
           <span>Ativo</span>
-          <select name="asset" className="h-11 rounded-xl bg-graphite-2 border border-line px-3 text-[14px]">
+          <select name="asset" className="h-11 rounded-xl bg-graphite-2 border border-line px-3 text-[16px]">
             <option value="USDC">USDC</option>
             <option value="SOL">SOL</option>
           </select>

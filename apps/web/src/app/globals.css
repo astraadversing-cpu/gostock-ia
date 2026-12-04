@@ -16,6 +16,15 @@
   --font-mono: var(--font-geist-mono), ui-monospace, monospace;
 }
 
+/* iPhone: fixed layout — no double-tap zoom, no text inflation, no sideways drift. */
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  touch-action: manipulation;
+}
+body { overflow-x: hidden; overscroll-behavior-x: none; }
+input, select, textarea { font-size: 16px; }
+
 html,
 body {
   background: var(--color-void);
