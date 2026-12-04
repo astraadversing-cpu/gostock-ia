@@ -1,0 +1,248 @@
+// Hunter Engine rules: features → score, Risk Guardian vetoes, sizing and exits.
+// Pure functions. Thresholds follow the architecture document and are starting values
+// to be recalibrated with paper-trading data. The score is a ranking, not a probability.
+
+export interface TokenState {
+  mint: string;
+  priceUsd: number | null;
+  liquidityUsd: number | null;
+  volumeM5: number | null;
+  volumeH1: number | null;
+  buysM5: number | null;
+  sellsM5: number | null;
+  changeM5: number | null;
+  changeH1: number | null;
+  marketCapUsd: number | null;
+  snapshotAt: string | null;
+  riskLevel: "ok" | "warn" | "danger" | "unknown" | null;
+  riskCheckedAt: string | null;
+}
+
+export interface HistoryPoint {
+  ts: string;
+  priceUsd: number | null;
+  changeM5: number | null;
+  volumeM5: number | null;
+}
+
+export interface Features {
+  m5: number | null;
+  h1: number | null;
+  accel: number | null; // m5 now minus mean m5 of 5–15 min ago (percentage points)
+  volRel: number | null; // 5m volume vs average 5m slice of the last hour
+  buyRatio: number | null; // buys / (buys + sells), last 5 min
+  trades5m: number | null;
+  liquidityUsd: number | null;
+  extension: number | null; // price / mean price of the last hour − 1
+  sigma1m: number | null; // std dev of 1-minute returns
+  liqToMcap: number | null;
+  snapshotAgeS: number | null;
+  riskLevel: TokenState["riskLevel"];
+  roundTripCost: number | null; // 0.03 = 3 %, from Jupiter quotes
+}
+
+const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
+const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : NaN);
+
+export function computeFeatures(t: TokenState, history: HistoryPoint[], now: number, roundTripCost: number | null = null): Features {
+  const hist = [...history].sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts));
+  const older = hist.filter((p) => {
+    const age = (now - Date.parse(p.ts)) / 60_000;
+    return age >= 5 && age <= 15 && p.changeM5 != null;
+  });
+  const accel = t.changeM5 != null && older.length >= 3 ? t.changeM5 - mean(older.map((p) => p.changeM5!)) : null;
+
+  const lastHour = hist.filter((p) => now - Date.parse(p.ts) <= 3_600_000 && p.priceUsd != null);
+  const extension = t.priceUsd != null && lastHour.length >= 10 ? t.priceUsd / mean(lastHour.map((p) => p.priceUsd!)) - 1 : null;
+
+  const recent = hist.filter((p) => now - Date.parse(p.ts) <= 30 * 60_000 && p.priceUsd != null && p.priceUsd > 0);
+  let sigma1m: number | null = null;
+  if (recent.length >= 10) {
+    const rets: number[] = [];
+    for (let i = 1; i < recent.length; i++) rets.push(recent[i]!.priceUsd! / recent[i - 1]!.priceUsd! - 1);
+    const m = mean(rets);
+    sigma1m = Math.sqrt(mean(rets.map((r) => (r - m) ** 2)));
+  }
+
+  const trades = t.buysM5 != null && t.sellsM5 != null ? t.buysM5 + t.sellsM5 : null;
+  return {
+    m5: t.changeM5,
+    h1: t.changeH1,
+    accel,
+    volRel: t.volumeM5 != null && t.volumeH1 && t.volumeH1 > 0 ? t.volumeM5 / (t.volumeH1 / 12) : null,
+    buyRatio: trades ? t.buysM5! / trades : null,
+    trades5m: trades,
+    liquidityUsd: t.liquidityUsd,
+    extension,
+    sigma1m,
+    liqToMcap: t.liquidityUsd != null && t.marketCapUsd ? t.liquidityUsd / t.marketCapUsd : null,
+    snapshotAgeS: t.snapshotAt ? Math.round((now - Date.parse(t.snapshotAt)) / 1000) : null,
+    riskLevel: t.riskLevel,
+    roundTripCost,
+  };
+}
+
+export interface ScoreResult {
+  score: number;
+  tier: "strong" | "moderate" | "rejected";
+  components: Record<string, number>;
+  penalties: string[];
+}
+
+/** 0–100 ranking. Missing inputs score zero for their component; they never help. */
+export function scoreOpportunity(f: Features): ScoreResult {
+  const c: Record<string, number> = {};
+  let h1Part = f.h1 != null ? clamp01(f.h1 / 60) : 0;
+  if (f.h1 != null && f.h1 > 300) h1Part *= 0.5; // already exploded: less upside, more reversal risk
+  const m5Part = f.m5 != null && f.m5 > 0 ? clamp01(f.m5 / 8) : 0;
+  const accelPart = f.accel != null && f.accel > 0 ? clamp01(f.accel / 5) : 0;
+  c.momentum = 25 * (0.5 * h1Part + 0.3 * m5Part + 0.2 * accelPart);
+  c.volume = 20 * (f.volRel != null ? clamp01((f.volRel - 1) / 2) : 0);
+  c.buyPressure = 15 * (f.buyRatio != null ? clamp01((f.buyRatio - 0.5) / 0.2) : 0);
+  c.liquidity = 15 * (f.liquidityUsd != null && f.liquidityUsd > 25_000 ? clamp01(Math.log10(f.liquidityUsd / 25_000) / Math.log10(8)) : 0);
+  c.distribution = { ok: 10, warn: 5, unknown: 2, danger: 0 }[f.riskLevel ?? "unknown"] ?? 0;
+  c.cost = f.roundTripCost == null ? 5 : 10 * clamp01((0.06 - f.roundTripCost) / 0.05);
+  c.volatility = f.sigma1m == null ? 0 : f.sigma1m >= 0.005 && f.sigma1m <= 0.06 ? 5 : 2;
+
+  const penalties: string[] = [];
+  let penalty = 0;
+  if (f.trades5m != null && f.trades5m < 20 && (f.volRel ?? 0) > 3) {
+    penalty += 10;
+    penalties.push("volume alto com poucas transações");
+  }
+  if (f.h1 != null && f.h1 > 500) {
+    penalty += 10;
+    penalties.push("alta acima de 500% em 1 h");
+  }
+  if (f.buyRatio != null && f.buyRatio > 0.97 && (f.trades5m ?? 0) > 30) {
+    penalty += 5;
+    penalties.push("quase nenhuma venda (possível bloqueio de venda)");
+  }
+  if (f.liqToMcap != null && f.liqToMcap < 0.03) {
+    penalty += 5;
+    penalties.push("liquidez menor que 3% do market cap");
+  }
+  c.manipulation = -Math.min(30, penalty);
+
+  const score = Math.max(0, Math.min(100, Math.round(Object.values(c).reduce((a, b) => a + b, 0))));
+  return { score, tier: score >= 75 ? "strong" : score >= 60 ? "moderate" : "rejected", components: c, penalties };
+}
+
+// ---------------- Risk Guardian ----------------
+
+export interface Limits {
+  maxExposurePct: number;
+  positionSizePct: number;
+  maxPerTradeUsd: number;
+  maxLossPerTradeUsd: number;
+  maxDailyLossUsd: number;
+  maxDrawdownPct: number;
+  maxOpenPositions: number;
+  maxSlippageBps: number;
+  minOperationalCapitalUsd: number;
+}
+
+export interface PortfolioState {
+  equityUsd: number;
+  availableUsd: number;
+  openCostUsd: number;
+  openPositions: number;
+  openMints: Set<string>;
+  realizedTodayUsd: number;
+  peakEquityUsd: number;
+}
+
+export const ENTRY_GATES = {
+  minLiquidityUsd: 25_000,
+  maxSnapshotAgeS: 150,
+  maxExtension: 0.4,
+  maxRoundTripCost: 0.06,
+};
+
+/** Vetoes that do not depend on a quote. Any veto blocks the entry. */
+export function preQuoteVetoes(mint: string, f: Features, p: PortfolioState, l: Limits): string[] {
+  const v: string[] = [];
+  if (f.riskLevel === "danger") v.push("RugCheck aponta risco crítico");
+  if (f.riskLevel == null || f.riskLevel === "unknown") v.push("risco do token ainda não verificado");
+  if ((f.liquidityUsd ?? 0) < ENTRY_GATES.minLiquidityUsd) v.push(`liquidez abaixo de US$ ${ENTRY_GATES.minLiquidityUsd / 1000} mil`);
+  if (f.snapshotAgeS == null || f.snapshotAgeS > ENTRY_GATES.maxSnapshotAgeS) v.push("dados de mercado desatualizados");
+  if (f.extension != null && f.extension > ENTRY_GATES.maxExtension) v.push("preço mais de 40% acima da média da última hora");
+  if (p.openMints.has(mint)) v.push("já existe posição neste token");
+  if (p.openPositions >= l.maxOpenPositions) v.push("limite de posições simultâneas atingido");
+  if (p.realizedTodayUsd <= -l.maxDailyLossUsd) v.push("perda máxima diária atingida");
+  if (p.peakEquityUsd > 0 && (p.peakEquityUsd - p.equityUsd) / p.peakEquityUsd >= l.maxDrawdownPct / 100) v.push("limite de drawdown atingido");
+  if (p.equityUsd > 0 && (p.openCostUsd / p.equityUsd) * 100 >= l.maxExposurePct) v.push("exposição máxima atingida");
+  if (p.availableUsd < l.minOperationalCapitalUsd) v.push("capital disponível abaixo do mínimo operacional");
+  return v;
+}
+
+export function postQuoteVetoes(roundTripCost: number | null, l: Limits): string[] {
+  if (roundTripCost == null) return ["sem cotação de ida e volta na Jupiter (saída não comprovada)"];
+  const v: string[] = [];
+  if (roundTripCost > ENTRY_GATES.maxRoundTripCost) v.push(`custo de ida e volta ${(roundTripCost * 100).toFixed(1)}% acima de 6%`);
+  if (roundTripCost * 10_000 > 2 * l.maxSlippageBps) v.push("custo de ida e volta acima do dobro do slippage máximo configurado");
+  return v;
+}
+
+/** Initial stop distance (fraction), volatility-based, between 6% and 15%. */
+export function initialStopDistance(sigma1m: number | null): number {
+  if (sigma1m == null) return 0.15;
+  return Math.min(0.15, Math.max(0.06, 3 * sigma1m * Math.sqrt(5)));
+}
+
+/** Smallest of: % of available, per-trade cap, 2% of pool liquidity, and the size whose stop costs maxLoss. */
+export function positionSize(p: PortfolioState, l: Limits, liquidityUsd: number, stopDistance: number): number {
+  const exposureRoom = Math.max(0, (l.maxExposurePct / 100) * p.equityUsd - p.openCostUsd);
+  const size = Math.min(
+    (l.positionSizePct / 100) * p.availableUsd,
+    l.maxPerTradeUsd,
+    0.02 * liquidityUsd,
+    l.maxLossPerTradeUsd / stopDistance,
+    exposureRoom,
+    p.availableUsd,
+  );
+  return Math.max(0, Math.floor(size * 100) / 100);
+}
+
+// ---------------- Exits ----------------
+
+export interface OpenPosition {
+  costBasisUsd: number; // cost of the remaining quantity
+  peakValueUsd: number; // highest exit value seen for the remaining quantity
+  partials: number;
+  entryLiquidityUsd: number;
+  peakVolumeM5: number;
+  sellsDominantCount: number;
+  openedAt: string;
+  stopDistance: number;
+  entryRiskLevel: TokenState["riskLevel"];
+}
+
+export type ExitDecision =
+  | { action: "hold"; stopRet: number }
+  | { action: "partial"; fraction: number; reason: string; stopRet: number }
+  | { action: "exit"; reason: string; stopRet: number };
+
+/** Exit rules in priority order. valueUsd = Jupiter sell quote for the remaining quantity. */
+export function evaluateExit(pos: OpenPosition, valueUsd: number, t: TokenState, now: number): ExitDecision {
+  const ret = valueUsd / pos.costBasisUsd - 1;
+  const peakRet = Math.max(pos.peakValueUsd, valueUsd) / pos.costBasisUsd - 1;
+  const trailing = peakRet >= 0.2;
+  const trailDist = Math.max(0.1, pos.stopDistance);
+  const stopRet = trailing ? Math.max(0.02, peakRet - trailDist) : -pos.stopDistance;
+
+  if (t.riskLevel === "danger" && pos.entryRiskLevel !== "danger") return { action: "exit", reason: "RugCheck passou a apontar risco crítico", stopRet };
+  if (t.liquidityUsd != null && t.liquidityUsd < 0.8 * pos.entryLiquidityUsd) return { action: "exit", reason: "liquidez caiu mais de 20% desde a entrada", stopRet };
+  if (ret <= stopRet) return { action: "exit", reason: trailing ? "trailing stop atingido" : "stop inicial atingido", stopRet };
+
+  if (pos.partials === 0 && ret >= 0.4) return { action: "partial", fraction: 1 / 3, reason: "realização parcial em +40%", stopRet };
+  if (pos.partials === 1 && ret >= 1.0) return { action: "partial", fraction: 1 / 2, reason: "realização parcial em +100%", stopRet };
+
+  const volFaded = t.volumeM5 != null && pos.peakVolumeM5 > 0 && t.volumeM5 < 0.4 * pos.peakVolumeM5;
+  if (volFaded && pos.sellsDominantCount >= 2) return { action: "exit", reason: "perda de momentum: volume caiu e vendas dominam", stopRet };
+
+  const heldMin = (now - Date.parse(pos.openedAt)) / 60_000;
+  if (heldMin >= 20 && Math.abs(ret) <= 0.05 && (t.changeM5 ?? 0) <= 0 && volFaded) return { action: "exit", reason: "movimento parado", stopRet };
+
+  return { action: "hold", stopRet };
+}

@@ -6,8 +6,11 @@ import { createClient } from "@supabase/supabase-js";
 import { HEARTBEAT_INTERVAL_MS, INTEGRATIONS, type IntegrationId, type WorkerInfo } from "@gostock/core";
 import { decideCommand, type CommandRow, type SettingsRow } from "./commands.ts";
 import { MarketCollector } from "./market.ts";
+import { Analyst } from "./ai.ts";
+import { Jupiter } from "./jupiter.ts";
+import { Titan } from "./titan.ts";
 
-const VERSION = "0.2.0";
+const VERSION = "0.3.0";
 const WORKER_ID = process.env.WORKER_ID ?? "engine-1";
 const COMMAND_POLL_MS = 2_000;
 
@@ -31,13 +34,16 @@ const supabase = createClient(requireEnv("SUPABASE_URL"), requireEnv("SUPABASE_S
 
 const startedAt = new Date();
 const market = new MarketCollector(supabase, (level, msg, extra) => log(level, msg, extra));
+const jupiter = process.env.JUPITER_API_KEY ? new Jupiter(process.env.JUPITER_API_KEY) : null;
+const analyst = new Analyst(process.env.OPENAI_API_KEY);
+const titan = jupiter ? new Titan(supabase, jupiter, analyst, (level, msg, extra) => log(level, msg, extra)) : null;
 let lastError: string | null = null;
 let stopping = false;
 
 const modules: WorkerInfo["modules"] = {
   market: true,
-  hunter: false,
-  risk: false,
+  hunter: Boolean(titan), // paper trading needs real Jupiter quotes
+  risk: Boolean(titan),
   execution: false,
   wallet: false,
   ai: false,
@@ -56,10 +62,11 @@ async function beat(status: string) {
     modules,
     integrations: integrationPresence(),
     uptime_s: Math.round((Date.now() - startedAt.getTime()) / 1000),
-    open_positions: 0,
+    open_positions: titan?.openPositions ?? 0,
     executing_orders: 0,
     protecting: false,
     last_error: lastError,
+    hunter: titan ? { ...titan.stats, ai_model: analyst.model, ai_status: analyst.enabled ? "ativo" : analyst.disabledReason } : undefined,
     market: {
       tracked: market.trackedCount,
       known: market.knownCount,
@@ -179,5 +186,15 @@ loop(processCommands, COMMAND_POLL_MS, "commands");
 loop(() => market.discover(), 60_000, "market.discover");
 setTimeout(() => loop(() => market.snapshot(), 60_000, "market.snapshot"), 15_000);
 setTimeout(() => loop(() => market.checkRisk(), 20_000, "market.risk"), 30_000);
-loop(() => market.flushSourceStats(), 30_000, "market.sources");
+loop(() => market.flushSourceStats([analyst.source, ...(jupiter ? [jupiter.source] : [])]), 30_000, "market.sources");
+// Stage 4: Hunter + paper trading (only when the owner turns the bot on, mode paper)
+await analyst.init();
+modules.ai = analyst.enabled;
+log("info", "analista de IA", { model: analyst.model, status: analyst.disabledReason ?? "ativo" });
+if (titan) {
+  setTimeout(() => loop(() => titan.hunt(), 60_000, "titan.hunt"), 45_000);
+  loop(() => titan.manage(), 30_000, "titan.manage");
+} else {
+  log("warn", "JUPITER_API_KEY ausente: Hunter e paper trading desligados");
+}
 setTimeout(() => loop(() => market.prune(), 3_600_000, "market.prune"), 120_000);

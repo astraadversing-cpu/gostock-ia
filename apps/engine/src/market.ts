@@ -236,8 +236,8 @@ export class MarketCollector {
   }
 
   // ---------- housekeeping ----------
-  async flushSourceStats() {
-    for (const src of Object.values(this.sources)) {
+  async flushSourceStats(extra: Source[] = []) {
+    for (const src of [...Object.values(this.sources), ...extra]) {
       const s = src.drain();
       if (!s.ok && !s.err) continue;
       const { error } = await this.db.rpc("record_source_calls", {

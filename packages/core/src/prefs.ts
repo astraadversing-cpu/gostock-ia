@@ -96,6 +96,10 @@ const ALERT_CUES: Record<string, { cue: SoundCue; category: SoundCategory }> = {
   EXECUTION_FAILED: { cue: "risk", category: "risk" },
   BOT_STARTED: { cue: "bot_start", category: "system" },
   BOT_STOPPED: { cue: "bot_stop", category: "system" },
+  // Simulated trades get a neutral tap, never the profit/loss sounds of real executions.
+  PAPER_BUY: { cue: "tap", category: "trades" },
+  PAPER_SELL: { cue: "tap", category: "trades" },
+  PAPER_PARTIAL: { cue: "tap", category: "trades" },
 };
 
 export function cueForAlert(alert: { type: string; level: string; data?: Record<string, unknown> | null }): { cue: SoundCue; category: SoundCategory } {

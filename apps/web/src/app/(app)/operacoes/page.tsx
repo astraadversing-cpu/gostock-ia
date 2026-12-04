@@ -1,93 +1,215 @@
-import { BriefcaseBusiness, History } from "lucide-react";
-import { Empty, PageHeader, Panel, fmtDateTime } from "@/components/ui";
+import Link from "next/link";
+import { BriefcaseBusiness, FlaskConical, History, Radar } from "lucide-react";
+import { AutoRefresh } from "@/components/auto-refresh";
+import { Empty, PageHeader, Panel, fmtDateTime, timeAgo } from "@/components/ui";
+import { pct, pctTone, usd } from "@/lib/format";
 import { createSupabaseServer } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
 
-const usd = (v: number | string | null) => (v == null ? "—" : Number(v).toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 4 }));
+const money = (v: number | null | undefined) =>
+  v == null || !Number.isFinite(v) ? "—" : `${v < 0 ? "−" : ""}US$ ${Math.abs(v).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const tone = (v: number) => (v > 0 ? "text-[#1fd17a]" : v < 0 ? "text-[#ff6b7a]" : "text-muted");
+
+const DECISION: Record<string, string> = { entered: "entrou", rejected: "descartada", vetoed: "vetada", expired: "expirou" };
 
 export default async function OperationsPage() {
   const supabase = await createSupabaseServer();
-  const [{ data: positions }, { data: orders }] = await Promise.all([
+  const now = Date.now();
+  const [{ data: open }, { data: closed }, { data: sells }, { data: opps }, { data: settings }] = await Promise.all([
     supabase.from("positions").select("*").in("status", ["open", "closing", "exit_stuck"]).order("opened_at", { ascending: false }),
-    supabase.from("orders").select("id,mode,side,mint,amount_in,actual_out,status,fee_usd,slippage_bps,signature,created_at").order("created_at", { ascending: false }).limit(50),
+    supabase.from("positions").select("*").eq("status", "closed").order("closed_at", { ascending: false }).limit(50),
+    supabase.from("orders").select("realized_pnl_usd,fee_usd,mode").eq("side", "sell").eq("mode", "paper"),
+    supabase.from("opportunities").select("id,symbol,mint,score,decision,reasons,ai,round_trip_cost,size_usd,analysis_ms,created_at").order("created_at", { ascending: false }).limit(25),
+    supabase.from("settings").select("paper_capital_usd,mode,trading_enabled").single(),
   ]);
+
+  // Paper metrics, from closed paper positions only (net of estimated fees).
+  const paperClosed = (closed ?? []).filter((p) => p.mode === "paper");
+  const results = paperClosed.map((p) => Number(p.realized_pnl_usd ?? 0));
+  const wins = results.filter((r) => r > 0);
+  const losses = results.filter((r) => r <= 0);
+  const grossWin = wins.reduce((a, b) => a + b, 0);
+  const grossLoss = Math.abs(losses.reduce((a, b) => a + b, 0));
+  const realized = results.reduce((a, b) => a + b, 0) + (open ?? []).filter((p) => p.mode === "paper").reduce((a, p) => a + Number(p.realized_pnl_usd ?? 0), 0);
+  const unrealized = (open ?? [])
+    .filter((p) => p.mode === "paper" && p.last_value_usd != null)
+    .reduce((a, p) => a + Number(p.last_value_usd) - Number(p.cost_basis_usd ?? 0), 0);
+  const capital = Number(settings?.paper_capital_usd ?? 1000);
+  const fees = (sells ?? []).reduce((a, s) => a + Number(s.fee_usd ?? 0), 0);
+  const holdMin = paperClosed.filter((p) => p.closed_at).map((p) => (Date.parse(p.closed_at) - Date.parse(p.opened_at)) / 60_000);
+
+  const metrics: [string, React.ReactNode][] = [
+    ["Patrimônio simulado", <span key="e" className="font-mono">{money(capital + realized + unrealized)}</span>],
+    ["Resultado realizado", <span key="r" className={`font-mono ${tone(realized)}`}>{money(realized)}</span>],
+    ["Não realizado", <span key="u" className={`font-mono ${tone(unrealized)}`}>{money(unrealized)}</span>],
+    ["Operações encerradas", <span key="n" className="font-mono">{paperClosed.length}</span>],
+    ["Taxa de acerto", <span key="w" className="font-mono">{results.length ? `${Math.round((wins.length / results.length) * 100)}%` : "—"}</span>],
+    ["Profit factor", <span key="pf" className="font-mono">{grossLoss > 0 ? (grossWin / grossLoss).toFixed(2) : wins.length ? "∞" : "—"}</span>],
+    ["Ganho médio", <span key="gw" className="font-mono text-[#1fd17a]">{wins.length ? money(grossWin / wins.length) : "—"}</span>],
+    ["Perda média", <span key="gl" className="font-mono text-[#ff6b7a]">{losses.length ? money(-grossLoss / losses.length) : "—"}</span>],
+    ["Permanência média", <span key="h" className="font-mono">{holdMin.length ? `${Math.round(holdMin.reduce((a, b) => a + b, 0) / holdMin.length)} min` : "—"}</span>],
+    ["Taxas estimadas", <span key="f" className="font-mono">{money(fees)}</span>],
+  ];
 
   return (
     <>
-      <PageHeader title="Operações" subtitle="Posições abertas e histórico de ordens, só com execuções confirmadas." />
-      <div className="grid gap-4">
-        <Panel title="Posições abertas" icon={BriefcaseBusiness}>
-          {!positions?.length ? (
+      <AutoRefresh everyMs={20_000} />
+      <PageHeader title="Operações" subtitle="Paper Trading: compras e vendas simuladas a preço de cotação real da Jupiter. Nenhum dinheiro se move.">
+        <span className="chip text-[#f5a524] border-[#f5a524]/40">PAPER</span>
+      </PageHeader>
+      <div className="grid gap-4 lg:grid-cols-3">
+        <Panel title="Desempenho simulado" icon={FlaskConical}>
+          <dl className="space-y-1.5 text-[13px]">
+            {metrics.map(([k, v]) => (
+              <div key={k} className="flex justify-between gap-3">
+                <dt className="text-muted">{k}</dt>
+                <dd>{v}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="text-[11px] text-muted mt-3">
+            Capital simulado de {money(capital)}. Resultados de simulação não são resultados reais e não garantem desempenho futuro; com poucas operações, as métricas não têm valor estatístico.
+          </p>
+        </Panel>
+
+        <Panel title="Posições abertas" icon={BriefcaseBusiness} className="lg:col-span-2">
+          {!open?.length ? (
             <Empty icon={BriefcaseBusiness} title="Nenhuma posição aberta">
-              Posições aparecem aqui a partir do paper trading (etapa 4). Paper e dinheiro real ficam marcados separadamente.
+              {settings?.trading_enabled ? "O Hunter está procurando entradas que passem por todos os filtros." : "Ligue o bot em Paper Trading no Terminal para o Hunter começar a operar em simulação."}
             </Empty>
           ) : (
             <div className="overflow-x-auto">
-              <table className="tbl">
+              <table className="tbl min-w-[640px]">
                 <thead>
                   <tr>
                     <th>Token</th>
-                    <th>Modo</th>
-                    <th>Entrada média</th>
                     <th>Custo</th>
-                    <th>Stop</th>
-                    <th>Status</th>
-                    <th>Motivo da entrada</th>
+                    <th>Valor de saída</th>
+                    <th>Resultado</th>
+                    <th>Pico</th>
+                    <th>Parciais</th>
+                    <th>Aberta</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {positions.map((p) => (
-                    <tr key={p.id}>
-                      <td>{p.symbol ?? p.mint.slice(0, 6)}</td>
-                      <td>{p.mode}</td>
-                      <td className="font-mono">{usd(p.avg_entry_usd)}</td>
-                      <td className="font-mono">{usd(p.cost_usd)}</td>
-                      <td className="font-mono">{usd(p.stop_price_usd)}</td>
-                      <td>{p.status}</td>
-                      <td className="text-muted">{p.entry_reason ?? "—"}</td>
-                    </tr>
-                  ))}
+                  {open.map((p) => {
+                    const basis = Number(p.cost_basis_usd ?? 0);
+                    const val = p.last_value_usd != null ? Number(p.last_value_usd) : null;
+                    const r = val != null && basis > 0 ? (val / basis - 1) * 100 : null;
+                    const peak = p.peak_value_usd != null && basis > 0 ? (Number(p.peak_value_usd) / basis - 1) * 100 : null;
+                    return (
+                      <tr key={p.id}>
+                        <td>
+                          <Link href={`/mercado/${p.mint}`} className="font-semibold">{p.symbol ?? p.mint.slice(0, 6)}</Link>
+                          <span className="chip !h-4 !px-1.5 ml-2 text-[#f5a524] border-[#f5a524]/40 !text-[9px]">{p.mode.toUpperCase()}</span>
+                          <p className="text-[11px] text-muted max-w-[280px]">{p.entry_reason}</p>
+                        </td>
+                        <td className="font-mono">{money(basis)}</td>
+                        <td className="font-mono">{money(val)}</td>
+                        <td className={`font-mono ${pctTone(r)}`}>{pct(r)}</td>
+                        <td className="font-mono text-muted">{pct(peak)}</td>
+                        <td className="font-mono">{p.partials}</td>
+                        <td className="text-muted">{timeAgo(p.opened_at, now)}</td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
           )}
         </Panel>
-        <Panel title="Histórico de ordens" icon={History}>
-          {!orders?.length ? (
-            <Empty icon={History} title="Nenhuma ordem registrada" />
+
+        <Panel title="Oportunidades analisadas" icon={Radar} className="lg:col-span-3">
+          {!opps?.length ? (
+            <Empty icon={Radar} title="Nenhuma análise registrada ainda">
+              São gravadas as análises com score 50 ou mais, inclusive as descartadas e vetadas, com o motivo de cada decisão.
+            </Empty>
           ) : (
             <div className="overflow-x-auto">
-              <table className="tbl">
+              <table className="tbl min-w-[860px]">
                 <thead>
                   <tr>
-                    <th>Data</th>
-                    <th>Lado</th>
-                    <th>Modo</th>
+                    <th>Hora</th>
                     <th>Token</th>
-                    <th>Status</th>
-                    <th>Taxa</th>
-                    <th>Slippage</th>
+                    <th>Score</th>
+                    <th>Decisão</th>
+                    <th>Custo ida/volta</th>
+                    <th>IA</th>
+                    <th>Motivos</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {orders.map((o) => (
-                    <tr key={o.id}>
-                      <td className="text-muted">{fmtDateTime(o.created_at)}</td>
-                      <td className={o.side === "buy" ? "text-[#5b95ff]" : "text-[#f5a524]"}>{o.side === "buy" ? "compra" : "venda"}</td>
-                      <td>{o.mode}</td>
-                      <td className="font-mono">{o.mint.slice(0, 6)}…</td>
-                      <td>{o.status}</td>
-                      <td className="font-mono">{usd(o.fee_usd)}</td>
-                      <td className="font-mono">{o.slippage_bps != null ? `${(o.slippage_bps / 100).toFixed(2)}%` : "—"}</td>
-                    </tr>
-                  ))}
+                  {opps.map((o) => {
+                    const reasons = (Array.isArray(o.reasons) ? o.reasons : []) as string[];
+                    const ai = o.ai as { verdict?: string; confidence?: number; thesis?: string } | null;
+                    return (
+                      <tr key={o.id}>
+                        <td className="text-muted whitespace-nowrap">{timeAgo(o.created_at, now)}</td>
+                        <td>
+                          <Link href={`/mercado/${o.mint}`}>{o.symbol ?? o.mint.slice(0, 6)}</Link>
+                        </td>
+                        <td className="font-mono">{o.score ?? "—"}</td>
+                        <td className={o.decision === "entered" ? "text-[#1fd17a]" : o.decision === "vetoed" ? "text-[#ff8a95]" : "text-muted"}>{DECISION[o.decision ?? ""] ?? o.decision}</td>
+                        <td className="font-mono">{o.round_trip_cost != null ? `${(Number(o.round_trip_cost) * 100).toFixed(1)}%` : "—"}</td>
+                        <td className="text-[12px]" title={ai?.thesis}>
+                          {ai ? `${ai.verdict} ${Math.round((ai.confidence ?? 0) * 100)}%` : "—"}
+                        </td>
+                        <td className="text-[12px] text-muted max-w-[360px]">{reasons.join(" · ") || "—"}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Panel>
+
+        <Panel title="Histórico de operações encerradas" icon={History} className="lg:col-span-3">
+          {!closed?.length ? (
+            <Empty icon={History} title="Nenhuma operação encerrada" />
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="tbl min-w-[760px]">
+                <thead>
+                  <tr>
+                    <th>Encerrada</th>
+                    <th>Token</th>
+                    <th>Modo</th>
+                    <th>Custo</th>
+                    <th>Resultado líquido</th>
+                    <th>Permanência</th>
+                    <th>Motivo da saída</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {closed.map((p) => {
+                    const r = Number(p.realized_pnl_usd ?? 0);
+                    const summary = (p.exit_detail as { ai_summary?: string } | null)?.ai_summary;
+                    return (
+                      <tr key={p.id}>
+                        <td className="text-muted whitespace-nowrap">{p.closed_at ? fmtDateTime(p.closed_at) : "—"}</td>
+                        <td>{p.symbol ?? p.mint.slice(0, 6)}</td>
+                        <td>{p.mode}</td>
+                        <td className="font-mono">{money(Number(p.cost_usd))}</td>
+                        <td className={`font-mono ${tone(r)}`}>
+                          {money(r)} <span className="text-[11px]">({pct((r / Number(p.cost_usd || 1)) * 100)})</span>
+                        </td>
+                        <td className="text-muted">{p.closed_at ? `${Math.round((Date.parse(p.closed_at) - Date.parse(p.opened_at)) / 60_000)} min` : "—"}</td>
+                        <td className="text-[12px] text-muted max-w-[360px]">
+                          {p.exit_reason}
+                          {summary && <span className="block mt-1 text-ink/80">IA: {summary}</span>}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
           )}
         </Panel>
       </div>
+      <p className="text-[11px] text-muted mt-4">Valores de saída vêm de cotações de venda da Jupiter para a quantidade exata da posição; taxa de rede estimada em {usd(0.02, false)} por swap.</p>
     </>
   );
 }

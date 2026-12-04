@@ -50,6 +50,16 @@ export interface WorkerInfo {
   protecting?: boolean;
   last_error?: string | null;
   market?: { tracked: number; known: number; last_snapshot_at: string | null; last_discovery_at: string | null };
+  hunter?: {
+    analyzed: number;
+    recorded: number;
+    strong: number;
+    enteredToday: number;
+    lastCycleAt: string | null;
+    lastCycleMs: number | null;
+    ai_model: string | null;
+    ai_status: string | null;
+  };
 }
 
 export type EngineModule = "market" | "hunter" | "risk" | "execution" | "wallet" | "ai";
@@ -149,3 +159,4 @@ export function validateNewPassword(pw: string): string | null {
 }
 export * from "./prefs.ts";
 export * from "./market.ts";
+export * from "./hunter.ts";

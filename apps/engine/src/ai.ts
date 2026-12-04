@@ -1,0 +1,112 @@
+// OpenAI as an advisor. It can only argue against an entry or explain a decision;
+// it never sees keys or funds and never forces a trade. If it is down, the engine keeps working.
+
+import { Source } from "./http.ts";
+
+const API = "https://api.openai.com/v1";
+const PREFERRED_MODELS = ["gpt-5-mini", "gpt-4.1-mini", "gpt-4o-mini", "gpt-5", "gpt-4.1", "gpt-4o"];
+const MAX_CALLS_PER_HOUR = 20;
+
+export interface Assessment {
+  verdict: "favor" | "contra";
+  confidence: number;
+  thesis: string;
+  risks: string[];
+}
+
+export class Analyst {
+  readonly source: Source;
+  model: string | null = null;
+  disabledReason: string | null = null;
+  private calls: number[] = [];
+
+  constructor(private readonly apiKey: string | undefined) {
+    this.source = new Source("openai", 500, 12_000, apiKey ? { authorization: `Bearer ${apiKey}` } : {});
+    if (!apiKey) this.disabledReason = "OPENAI_API_KEY ausente";
+  }
+
+  get enabled() {
+    return Boolean(this.model) && !this.disabledReason;
+  }
+
+  async init() {
+    if (!this.apiKey) return;
+    try {
+      const body = (await this.source.getJson(`${API}/models`, 1)) as { data?: { id: string }[] };
+      const ids = new Set((body.data ?? []).map((m) => m.id));
+      this.model = PREFERRED_MODELS.find((m) => ids.has(m)) ?? null;
+      this.disabledReason = this.model ? null : "nenhum modelo compatível disponível na conta";
+    } catch (e) {
+      this.disabledReason = `falha ao listar modelos: ${(e as Error).message}`;
+    }
+  }
+
+  private budgetOk() {
+    const hourAgo = Date.now() - 3_600_000;
+    this.calls = this.calls.filter((t) => t > hourAgo);
+    return this.calls.length < MAX_CALLS_PER_HOUR;
+  }
+
+  private async chat(system: string, user: string, schema: Record<string, unknown> | null, timeoutMs: number): Promise<string | null> {
+    if (!this.enabled || !this.budgetOk()) return null;
+    this.calls.push(Date.now());
+    const body: Record<string, unknown> = {
+      model: this.model,
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: user },
+      ],
+      max_completion_tokens: 2_000,
+    };
+    if (schema) body.response_format = { type: "json_schema", json_schema: { name: "result", strict: true, schema } };
+    const res = (await this.source.postJson(`${API}/chat/completions`, body, 1, timeoutMs)) as {
+      choices?: { message?: { content?: string } }[];
+    };
+    return res.choices?.[0]?.message?.content ?? null;
+  }
+
+  /** Second opinion on a candidate. Returns null when unavailable, over budget or late. */
+  async assess(input: Record<string, unknown>): Promise<Assessment | null> {
+    try {
+      const text = await this.chat(
+        "Você é o analista de mercado da GoStock.IA, um terminal de momentum em memecoins da Solana. " +
+          "Avalie com ceticismo se o movimento descrito tem continuidade provável no curto prazo ou se parece pump artificial, distribuição ou exaustão. " +
+          "Use apenas os números fornecidos; não invente dados. Responda em português.",
+        JSON.stringify(input),
+        {
+          type: "object",
+          additionalProperties: false,
+          required: ["verdict", "confidence", "thesis", "risks"],
+          properties: {
+            verdict: { type: "string", enum: ["favor", "contra"] },
+            confidence: { type: "number" },
+            thesis: { type: "string" },
+            risks: { type: "array", items: { type: "string" } },
+          },
+        },
+        9_000,
+      );
+      if (!text) return null;
+      const a = JSON.parse(text) as Assessment;
+      if (a.verdict !== "favor" && a.verdict !== "contra") return null;
+      return { ...a, confidence: Math.max(0, Math.min(1, Number(a.confidence) || 0)), risks: (a.risks ?? []).slice(0, 5) };
+    } catch {
+      return null;
+    }
+  }
+
+  /** Short plain-language explanation of a closed trade, losses included. */
+  async explainExit(input: Record<string, unknown>): Promise<string | null> {
+    try {
+      return await this.chat(
+        "Você é o Reporter da GoStock.IA. Explique em até 3 frases, em português, por que a posição simulada foi aberta e encerrada, " +
+          "e o resultado líquido. Não esconda perdas, não prometa resultados e use só os dados fornecidos.",
+        JSON.stringify(input),
+        null,
+        12_000,
+      );
+    } catch {
+      return null;
+    }
+  }
+}

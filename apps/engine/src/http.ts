@@ -16,6 +16,7 @@ export class Source {
     readonly id: string,
     private readonly minIntervalMs: number,
     private readonly timeoutMs = 10_000,
+    private readonly headers: Record<string, string> = {},
   ) {}
 
   /** Serializes calls for this source and keeps at least minIntervalMs between them. */
@@ -30,24 +31,40 @@ export class Source {
     release();
   }
 
-  async getJson(url: string, attempts = 2): Promise<unknown> {
+  getJson(url: string, attempts = 2): Promise<unknown> {
+    return this.request(url, { method: "GET" }, attempts);
+  }
+
+  postJson(url: string, body: unknown, attempts = 1, timeoutMs?: number): Promise<unknown> {
+    return this.request(url, { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" } }, attempts, timeoutMs);
+  }
+
+  private async request(url: string, init: RequestInit, attempts: number, timeoutMs = this.timeoutMs): Promise<unknown> {
     let lastErr: Error | null = null;
     for (let i = 0; i < attempts; i++) {
       await this.slot();
       const started = Date.now();
       try {
         const res = await fetch(url, {
-          headers: { accept: "application/json", "user-agent": "GoStock.IA/0.2 (+private owner-only terminal)" },
-          signal: AbortSignal.timeout(this.timeoutMs),
+          ...init,
+          headers: {
+            accept: "application/json",
+            "user-agent": "GoStock.IA/0.3 (+private owner-only terminal)",
+            ...this.headers,
+            ...(init.headers as Record<string, string> | undefined),
+          },
+          signal: AbortSignal.timeout(timeoutMs),
         });
         this.stats.lastLatency = Date.now() - started;
         if (res.status === 429 || res.status >= 500) {
-          // Back off and retry; 429 means we must slow down.
           const retryAfter = Number(res.headers.get("retry-after"));
           this.nextAt = Date.now() + (Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 5_000 * (i + 1));
           throw new Error(`HTTP ${res.status}`);
         }
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (!res.ok) {
+          const text = (await res.text().catch(() => "")).slice(0, 160);
+          throw new Error(`HTTP ${res.status}${text ? `: ${text}` : ""}`);
+        }
         const body = await res.json();
         this.stats.ok++;
         return body;

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { INTEGRATIONS, type TradingMode } from "@gostock/core";
 import { Activity, ArrowDownToLine, ArrowUpFromLine, Bell, Bot, Cable, Database, Server, ShieldCheck } from "lucide-react";
 import { AICore } from "@/components/ai-core";
+import { BotControl } from "@/components/bot-control";
 import { useStatus } from "@/components/status-provider";
 import { LEVEL_DOT, Panel, timeAgo } from "@/components/ui";
 
@@ -54,10 +55,15 @@ export default function TerminalPage() {
           <Row k="Novas entradas" v={data?.settings ? (data.settings.trading_enabled ? "liberadas" : "bloqueadas") : "—"} />
           <Row k="Dinheiro real" v={data?.settings?.real_trading_unlocked ? "desbloqueado" : "bloqueado"} />
           <Row k="Coletor de mercado" v={hb?.info?.modules?.market ? `${hb.info.market?.tracked ?? 0} tokens · ${timeAgo(hb.info.market?.last_snapshot_at, now)}` : "não instalado"} />
-          <Row k="Hunter" v={hb?.info?.modules?.hunter ? "instalado" : "não instalado (etapa 4)"} />
+          <Row k="Hunter" v={hb?.info?.modules?.hunter ? `${hb.info.hunter?.analyzed ?? 0} análises · ${hb.info.hunter?.enteredToday ?? 0} entradas paper` : "não instalado"} />
+          <Row k="IA (OpenAI)" v={hb?.info?.hunter?.ai_model ? `${hb.info.hunter.ai_model}` : hb?.info?.hunter?.ai_status ?? "—"} />
+          <Row k="Posições abertas" v={String(hb?.info?.open_positions ?? 0)} />
           <Row k="Execução" v={hb?.info?.modules?.execution ? "instalada" : "não instalada (etapa 6)"} />
         </dl>
-        <p className="text-[12px] text-muted mt-4">O STOP BOT bloqueia novas entradas no banco e no motor. Ele não vende posições sozinho.</p>
+        <div className="mt-4">
+          <BotControl />
+        </div>
+        <p className="text-[12px] text-muted mt-3">O STOP BOT bloqueia novas entradas no banco e no motor. Ele não vende posições sozinho; o gestor continua protegendo as abertas.</p>
       </Panel>
 
       {d.showHealth && (
