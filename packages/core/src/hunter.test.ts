@@ -9,6 +9,7 @@ import {
   positionSize,
   postQuoteVetoes,
   preQuoteVetoes,
+  inCooldown,
   scoreOpportunity,
   type Features,
   type Limits,
@@ -81,6 +82,7 @@ test("Risk Guardian vetoes dangerous, stale, unverified, extended and over-limit
   assert.ok(preQuoteVetoes("A", { ...strong, riskLevel: "danger" }, port(), limits).length);
   assert.ok(preQuoteVetoes("A", { ...strong, riskLevel: "unknown" }, port(), limits).length);
   assert.ok(preQuoteVetoes("A", { ...strong, lpUnlocked: true }, port(), limits).some((x) => x.includes("destravada")));
+  assert.ok(preQuoteVetoes("A", strong, port({ cooldownMints: new Set(["A"]) }), limits).some((x) => x.includes("quarentena")));
   assert.ok(preQuoteVetoes("A", { ...strong, snapshotAgeS: 400 }, port(), limits).length);
   assert.ok(preQuoteVetoes("A", { ...strong, extension: 0.7 }, port(), limits).length);
   assert.ok(preQuoteVetoes("A", strong, port({ openMints: new Set(["A"]) }), limits).length);
@@ -181,4 +183,13 @@ test("conviction sizing: half below 75 or with unlocked LP", () => {
   assert.equal(convictionMultiplier(72, false), 0.5);
   assert.equal(convictionMultiplier(80, true), 0.5);
   assert.equal(convictionMultiplier(80, false), 1);
+});
+
+test("quarentena depois de sair: 6 h após prejuízo, 2 h após lucro", () => {
+  const now = Date.parse("2026-12-04T22:00:00Z");
+  assert.equal(inCooldown("2026-12-04T21:50:00Z", -0.25, now), true);
+  assert.equal(inCooldown("2026-12-04T17:00:00Z", -0.25, now), true);
+  assert.equal(inCooldown("2026-12-04T15:00:00Z", -0.25, now), false);
+  assert.equal(inCooldown("2026-12-04T21:00:00Z", 0.3, now), true);
+  assert.equal(inCooldown("2026-12-04T19:00:00Z", 0.3, now), false);
 });

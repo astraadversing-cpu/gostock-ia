@@ -16,6 +16,8 @@ import {
   FULL_SIZE_SCORE,
   convictionMultiplier,
   effectiveRisk,
+  inCooldown,
+  EXIT_COOLDOWN,
   type HistoryPoint,
   type Limits,
   type OpenPosition,
@@ -161,6 +163,7 @@ export class Titan {
       openCostUsd: openCost,
       openPositions: open?.length ?? 0,
       openMints: new Set((open ?? []).map((o) => o.mint as string)),
+      cooldownMints: await this.cooldownMints(true),
       realizedTodayUsd: (today ?? []).reduce((a, r) => a + Number(r.realized_pnl_usd ?? 0), 0),
       peakEquityUsd: this.peakEquity,
     };
@@ -628,9 +631,20 @@ export class Titan {
       openCostUsd: openCost,
       openPositions: (open?.length ?? 0) + (pending?.length ?? 0),
       openMints: new Set([...(open ?? []).map((o) => o.mint as string), ...(pending ?? []).map((o) => o.mint as string)]),
+      cooldownMints: await this.cooldownMints(false),
       realizedTodayUsd: (today ?? []).reduce((a, r) => a + Number(r.realized_pnl_usd ?? 0), 0),
       peakEquityUsd: this.peakRealEquity,
     };
+  }
+
+  /** Tokens closed recently (same paper/real side) that may not be bought again yet. */
+  private async cooldownMints(paper: boolean): Promise<Set<string>> {
+    const since = new Date(Date.now() - Math.max(EXIT_COOLDOWN.afterLossH, EXIT_COOLDOWN.afterProfitH) * 3_600_000).toISOString();
+    let q = this.db.from("positions").select("mint,realized_pnl_usd,closed_at").eq("status", "closed").gte("closed_at", since);
+    q = paper ? q.eq("mode", "paper") : q.neq("mode", "paper");
+    const { data } = await q;
+    const now = Date.now();
+    return new Set((data ?? []).filter((r) => r.closed_at && inCooldown(r.closed_at as string, Number(r.realized_pnl_usd ?? 0), now)).map((r) => r.mint as string));
   }
 
   private async expireApprovals() {

@@ -152,6 +152,8 @@ export interface PortfolioState {
   openCostUsd: number;
   openPositions: number;
   openMints: Set<string>;
+  /** Tokens exited recently and still in quarantine (see EXIT_COOLDOWN). */
+  cooldownMints?: Set<string>;
   realizedTodayUsd: number;
   peakEquityUsd: number;
 }
@@ -189,6 +191,18 @@ export const ENTRY_GATES = {
   maxRoundTripCost: 0.06,
 };
 
+/**
+ * Owner rule (dez/2026): after leaving a token the bot may not buy it again for a while,
+ * longer after a loss (QI was re-bought 16 min after a losing exit).
+ */
+export const EXIT_COOLDOWN = { afterLossH: 6, afterProfitH: 2 };
+
+/** True while a token exited at `closedAt` with `realizedPnl` is still in quarantine. */
+export function inCooldown(closedAt: string, realizedPnl: number, now: number): boolean {
+  const ageH = (now - Date.parse(closedAt)) / 3_600_000;
+  return ageH < (realizedPnl < 0 ? EXIT_COOLDOWN.afterLossH : EXIT_COOLDOWN.afterProfitH);
+}
+
 /** Vetoes that do not depend on a quote. Any veto blocks the entry. */
 export function preQuoteVetoes(mint: string, f: Features, p: PortfolioState, l: Limits): string[] {
   const v: string[] = [];
@@ -200,6 +214,7 @@ export function preQuoteVetoes(mint: string, f: Features, p: PortfolioState, l: 
   if (f.snapshotAgeS == null || f.snapshotAgeS > ENTRY_GATES.maxSnapshotAgeS) v.push("dados de mercado desatualizados");
   if (f.extension != null && f.extension > ENTRY_GATES.maxExtension) v.push(`preço mais de ${Math.round(ENTRY_GATES.maxExtension * 100)}% acima da média da última hora`);
   if (p.openMints.has(mint)) v.push("já existe posição neste token");
+  if (p.cooldownMints?.has(mint)) v.push("quarentena: o bot saiu desta moeda há pouco");
   if (p.openPositions >= l.maxOpenPositions) v.push("limite de posições simultâneas atingido");
   if (p.realizedTodayUsd <= -l.maxDailyLossUsd) v.push("perda máxima diária atingida");
   if (p.peakEquityUsd > 0 && (p.peakEquityUsd - p.equityUsd) / p.peakEquityUsd >= l.maxDrawdownPct / 100) v.push("limite de drawdown atingido");
