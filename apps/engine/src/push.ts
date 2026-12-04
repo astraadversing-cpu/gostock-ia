@@ -35,7 +35,8 @@ export class Pusher {
       if (e1 || e2) throw new Error(`VAPID: ${(e1 ?? e2)!.message}`);
       this.log("info", "chaves de notificação geradas");
     }
-    webpush.setVapidDetails("mailto:owner@gostock.invalid", publicKey, privateKey);
+    // Apple rejects VAPID tokens whose subject is not a real https URL or mailto (BadJwtToken).
+    webpush.setVapidDetails("https://gostock-ia.vercel.app", publicKey, privateKey);
     this.ready = true;
   }
 
@@ -69,6 +70,7 @@ export class Pusher {
           await webpush.sendNotification({ endpoint: s.endpoint as string, keys: { p256dh: s.p256dh as string, auth: s.auth as string } }, payload, {
             TTL: 3600,
             urgency: a.level === "critical" || a.type === "APPROVAL_REQUIRED" ? "high" : "normal",
+            timeout: 10_000,
           });
           this.sent++;
           await this.db.from("push_subscriptions").update({ last_ok_at: new Date().toISOString(), failures: 0 }).eq("id", s.id);
@@ -79,7 +81,8 @@ export class Pusher {
             this.log("warn", "assinatura de notificação removida (aparelho desinscrito)", { code });
           } else {
             await this.db.from("push_subscriptions").update({ failures: Number(s.failures) + 1 }).eq("id", s.id);
-            this.log("warn", "falha ao enviar notificação", { code, error: (e as Error).message.slice(0, 160) });
+            const body = String((e as { body?: unknown }).body ?? "").slice(0, 160);
+            this.log("warn", "falha ao enviar notificação", { code, body, error: (e as Error).message.slice(0, 160) });
           }
         }
       }
