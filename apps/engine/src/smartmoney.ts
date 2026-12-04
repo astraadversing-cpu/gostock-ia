@@ -67,9 +67,14 @@ export class SmartMoney {
     return this.stats.parsesToday + n <= DAILY_PARSE_BUDGET;
   }
 
+  private lastParseError: string | null = null;
+
   private async parse(signature: string, commitment: "finalized" | "confirmed" = "finalized") {
     this.stats.parsesToday++;
-    return this.rpc.transaction(signature, commitment).catch(() => null);
+    return this.rpc.transaction(signature, commitment).catch((e) => {
+      this.lastParseError = (e as Error).message.slice(0, 160);
+      return null;
+    });
   }
 
   // ------------------------------------------------------------------ A) discovery
@@ -122,17 +127,37 @@ export class SmartMoney {
     const step = Math.max(1, Math.floor(inWindow.length / 100));
     const sample = inWindow.filter((_, i) => i % step === 0).slice(0, 100);
     const buyers = new Map<string, number>();
+    const diag = { fetched: 0, missing: 0, trades: 0, buys: 0, sells: 0, otherMint: 0, small: 0 };
     for (const sig of sample) {
       if (!this.budgetLeft(1)) break;
       const tx = await this.parse(sig);
-      if (!tx?.meta) continue;
+      if (!tx?.meta) {
+        diag.missing++;
+        continue;
+      }
+      diag.fetched++;
       const k = tx.transaction.message.accountKeys[0];
       const signer = typeof k === "string" ? k : k?.pubkey;
       if (!signer) continue;
       const tr = tradeFromTx(tx, signer, this.solUsd);
-      if (tr?.side === "buy" && tr.mint === mint && tr.sol >= MIN_EARLY_BUY_SOL) buyers.set(signer, (buyers.get(signer) ?? 0) + tr.sol);
+      if (!tr) continue;
+      diag.trades++;
+      if (tr.mint !== mint) {
+        diag.otherMint++;
+        continue;
+      }
+      if (tr.side === "sell") {
+        diag.sells++;
+        continue;
+      }
+      diag.buys++;
+      if (tr.sol < MIN_EARLY_BUY_SOL) {
+        diag.small++;
+        continue;
+      }
+      buyers.set(signer, (buyers.get(signer) ?? 0) + tr.sol);
     }
-    await this.db.from("smart_scans").upsert({ mint, symbol, early_buyers: buyers.size, detail: { sampled: sample.length, window_txs: inWindow.length } });
+    await this.db.from("smart_scans").upsert({ mint, symbol, early_buyers: buyers.size, detail: { sampled: sample.length, window_txs: inWindow.length, ...diag, last_error: diag.missing ? this.lastParseError : null } });
     if (!buyers.size) return;
 
     const addrs = [...buyers.keys()];
