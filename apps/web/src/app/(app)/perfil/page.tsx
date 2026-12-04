@@ -47,7 +47,7 @@ export default async function ProfilePage() {
   return (
     <>
       <PageHeader title="Perfil" subtitle={user?.email ?? ""} />
-      <div className="grid gap-4 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <Panel title="Identidade" icon={UserRound}>
           <AvatarForm avatarUrl={avatarUrl} initials={(profile?.display_name ?? "GS").slice(0, 2).toUpperCase()} />
           <div className="mt-5">

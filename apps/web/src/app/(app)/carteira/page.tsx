@@ -84,7 +84,7 @@ export default async function WalletPage() {
           {settings?.real_trading_unlocked ? "REAL DESBLOQUEADO" : "REAL BLOQUEADO"}
         </span>
       </PageHeader>
-      <div className="grid gap-4 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <Panel title="Depositar" icon={ArrowDownToLine}>
           {trading ? (
             <div className="space-y-3">
@@ -162,7 +162,7 @@ export default async function WalletPage() {
         </Panel>
 
         <Panel title="Sacar rendimento" icon={PiggyBank} className="lg:col-span-3">
-          <div className="grid gap-6 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
             <div>
               <p className="text-[12px] text-muted">Disponível para saque agora</p>
               <p className={`text-[26px] font-semibold font-mono ${yAvail > 0 ? "text-[#1fd17a]" : ""}`}>{usdTxt(yAvail)}</p>
@@ -199,7 +199,7 @@ export default async function WalletPage() {
         </Panel>
 
         <Panel title="Sacar do saldo (2ª opção)" icon={ArrowUpFromLine} className="lg:col-span-3">
-          <div className="grid gap-6 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
             <div>
               {dest ? (
                 <div className="text-[13px] mb-4">

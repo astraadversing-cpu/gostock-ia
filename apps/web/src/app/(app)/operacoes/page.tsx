@@ -69,10 +69,10 @@ export default async function OperationsPage() {
       >
         <span className={`chip ${mode === "paper" ? "text-[#f5a524] border-[#f5a524]/40" : "text-[#1fd17a] border-[#1fd17a]/40"}`}>{mode === "paper" ? "PAPER" : mode === "assisted" ? "REAL · ASSISTIDO" : "REAL · AUTÔNOMO"}</span>
       </PageHeader>
-      <div className="grid gap-4 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         {(realPerf.any || mode !== "paper") && (
           <Panel title="Desempenho real" icon={CircleDollarSign} className="lg:col-span-3">
-            <dl className="grid sm:grid-cols-2 lg:grid-cols-3 gap-x-8 gap-y-1.5 text-[13px]">
+            <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-8 gap-y-1.5 text-[13px]">
               {realPerf.rows.map(([k, v]) => (
                 <div key={k} className="flex justify-between gap-3">
                   <dt className="text-muted">{k}</dt>

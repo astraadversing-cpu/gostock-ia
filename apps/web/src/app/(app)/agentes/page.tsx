@@ -13,7 +13,7 @@ export default async function AgentsPage() {
   return (
     <>
       <PageHeader title="Agent Network" subtitle="Organização TITAN: quem analisa, quem veta e quem executa." />
-      <div className="grid gap-4 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <Panel title="Rede" icon={Network} className="lg:col-span-2">
           <AgentNetwork />
         </Panel>

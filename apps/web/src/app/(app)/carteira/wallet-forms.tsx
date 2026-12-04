@@ -136,7 +136,7 @@ export function RealTradingPanel({ unlocked, walletReady, hasFunds }: { unlocked
 
   return (
     <div className="space-y-4">
-      <div className="grid sm:grid-cols-3 gap-2">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
         {MODES.map((m) => {
           const real = m.id !== "paper";
           const blocked = real && (!unlocked || !walletReady);

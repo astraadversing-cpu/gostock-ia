@@ -53,7 +53,7 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
           RugCheck <ExternalLink size={13} />
         </a>
       </PageHeader>
-      <div className="grid gap-4 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <Panel title="Preço e volume (5 min) · últimas 24 h" icon={LineChart} className="lg:col-span-2">
           {(points?.length ?? 0) < 2 ? (
             <Empty icon={LineChart} title="Histórico curto demais">
@@ -82,7 +82,7 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
               {t.risk_level === "unknown" ? "O RugCheck não retornou relatório para este token." : "Nenhum risco listado pelo RugCheck."} Verificado {timeAgo(t.risk_checked_at, now)}.
             </p>
           ) : (
-            <ul className="grid sm:grid-cols-2 gap-2 text-[13px]">
+            <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[13px]">
               {flags.map((f, i) => (
                 <li key={i} className="flex items-start gap-2 rounded-lg border border-line px-3 py-2">
                   <span className={`mt-1.5 h-1.5 w-1.5 rounded-full shrink-0 ${f.level === "danger" ? "bg-[#ff4d5e]" : f.level === "warn" ? "bg-[#f5a524]" : "bg-[#B8F548]"}`} />

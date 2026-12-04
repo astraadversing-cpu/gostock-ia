@@ -81,9 +81,11 @@ export function AppShell({ displayName, avatarUrl, children }: { displayName: st
           <Link href="/" onClick={() => cue("nav")}>
             <Logo />
           </Link>
-          <span className={`chip ${STATUS_TONE[status]} hidden sm:inline-flex`}>
-            <span className={`h-1.5 w-1.5 rounded-full ${online ? "bg-current" : "bg-[#ff4d5e]"}`} />
-            {status}
+          <span className="hidden sm:inline-flex">
+            <span className={`chip ${STATUS_TONE[status]}`}>
+              <span className={`h-1.5 w-1.5 rounded-full ${online ? "bg-current" : "bg-[#ff4d5e]"}`} />
+              {status}
+            </span>
           </span>
           <div className="ml-auto flex items-center gap-3">
             <Clock />
@@ -118,6 +120,13 @@ export function AppShell({ displayName, avatarUrl, children }: { displayName: st
               </button>
             </form>
           </div>
+        </div>
+        {/* iPhone: status gets its own line so the top bar fits the screen */}
+        <div className="sm:hidden mx-auto max-w-6xl px-4 pb-2 -mt-1">
+          <span className={`chip ${STATUS_TONE[status]}`}>
+            <span className={`h-1.5 w-1.5 rounded-full ${online ? "bg-current" : "bg-[#ff4d5e]"}`} />
+            {status}
+          </span>
         </div>
         <nav className="hidden md:block border-t border-line/60">
           <div className="mx-auto max-w-6xl px-4 flex gap-1 h-11 items-center">

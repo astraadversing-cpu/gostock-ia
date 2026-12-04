@@ -47,7 +47,7 @@ export default async function SmartMoneyPage() {
         </span>
       </PageHeader>
 
-      <div className="grid gap-4 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <Panel title="Resumo" icon={Users}>
           <dl className="space-y-2 text-[13px]">
             <div className="flex justify-between"><dt className="text-muted">Vigiando agora</dt><dd className="font-mono">{count("watch")}</dd></div>

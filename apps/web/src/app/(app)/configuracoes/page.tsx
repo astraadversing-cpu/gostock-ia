@@ -30,7 +30,7 @@ export default async function SettingsPage() {
   return (
     <>
       <PageHeader title="Ajustes" subtitle="Preferências salvas no servidor e aplicadas em qualquer aparelho." />
-      <div className="grid gap-4 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <Preferences />
         <Panel title="Limites de risco" icon={Gauge} className="lg:col-span-3">
           <p className="text-[12px] text-muted mb-4">

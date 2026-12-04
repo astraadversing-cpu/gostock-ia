@@ -17,7 +17,7 @@ export default function TerminalPage() {
   const d = prefs.dashboard;
 
   return (
-    <div className="grid gap-4 lg:grid-cols-3">
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
       <section className="panel p-5 lg:col-span-2 relative overflow-hidden">
         <div className="flex flex-col sm:flex-row sm:items-center gap-6">
           <div className="flex-1">

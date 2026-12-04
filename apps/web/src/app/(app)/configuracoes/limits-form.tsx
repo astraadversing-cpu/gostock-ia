@@ -16,7 +16,7 @@ export function LimitsForm({ fields }: { fields: LimitField[] }) {
   const [state, action, pending] = useActionState<LimitsState, FormData>(saveLimits, {});
   return (
     <form action={action}>
-      <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-4">
         {fields.map((f) => (
           <label key={f.key} className="field">
             <span>

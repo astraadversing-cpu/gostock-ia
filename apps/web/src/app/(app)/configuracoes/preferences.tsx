@@ -99,7 +99,7 @@ export function Preferences() {
         </div>
       </Panel>
 
-      <div className="grid gap-4">
+      <div className="grid grid-cols-1 gap-4">
         <Panel title="Animações" icon={Sparkles}>
           <div className="seg" role="group" aria-label="Intensidade das animações">
             {(["full", "reduced", "off"] as MotionLevel[]).map((m) => (

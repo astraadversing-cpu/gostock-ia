@@ -61,7 +61,7 @@ export default async function MarketPage({ searchParams }: { searchParams: Promi
         {stale && tokens?.length ? <span className="chip text-[#f5a524] border-[#f5a524]/40">DADOS ATRASADOS</span> : null}
       </PageHeader>
 
-      <div className="grid gap-4 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-4">
         <Panel title="Tokens monitorados" icon={Radar} className="lg:col-span-3 !p-0 overflow-hidden">
           <div className="px-5 pb-3 flex flex-wrap gap-1.5">
             {(Object.keys(SORTS) as SortKey[]).map((k) => (
@@ -133,7 +133,7 @@ export default async function MarketPage({ searchParams }: { searchParams: Promi
           )}
         </Panel>
 
-        <div className="grid gap-4 content-start">
+        <div className="grid grid-cols-1 gap-4 content-start">
           <Panel title="Fontes de dados" icon={Activity}>
             {!sources?.length ? (
               <p className="text-[13px] text-muted">Aguardando as primeiras chamadas do motor.</p>
