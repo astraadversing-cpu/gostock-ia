@@ -13,6 +13,9 @@ import {
   preQuoteVetoes,
   scoreOpportunity,
   STRONG_SCORE,
+  FULL_SIZE_SCORE,
+  convictionMultiplier,
+  effectiveRisk,
   type HistoryPoint,
   type Limits,
   type OpenPosition,
@@ -27,7 +30,10 @@ import type { WalletService } from "./wallet.ts";
 type Log = (level: "info" | "warn" | "error", msg: string, extra?: Record<string, unknown>) => void;
 
 const PAPER_FEE_PER_SWAP_USD = 0.02; // estimated network + priority fee per swap (quotes exclude it)
-const RECORD_MIN_SCORE = 50; // below this an analysis is counted, not stored
+const RECORD_MIN_SCORE = 50;
+const TOKEN_COLS = "mint,symbol,price_usd,liquidity_usd,volume_m5,volume_h1,buys_m5,sells_m5,change_m5,change_h1,market_cap_usd,snapshot_at,risk_level,risk_checked_at,risk_flags";
+/** Filter lab: candidates at or above this score get their price followed for 60 min. */
+const TRACK_MIN_SCORE = 65; // below this an analysis is counted, not stored
 const MAX_QUOTED_PER_CYCLE = 3;
 /** Hard cap per real trade in this phase, regardless of settings. */
 export const REAL_MAX_TRADE_USD = 10;
@@ -75,6 +81,7 @@ export class Titan {
   private ownerId: string | null = null;
   private busyPositions = new Set<string>();
   private exitFailures = new Map<string, number>();
+  private lastTracked = new Map<string, number>();
 
   constructor(
     private readonly db: SupabaseClient,
@@ -173,7 +180,7 @@ export class Titan {
 
     const { data: tokens } = await this.db
       .from("tokens")
-      .select("mint,symbol,price_usd,liquidity_usd,volume_m5,volume_h1,buys_m5,sells_m5,change_m5,change_h1,market_cap_usd,snapshot_at,risk_level,risk_checked_at")
+      .select(TOKEN_COLS)
       .eq("tracked", true)
       .gte("snapshot_at", new Date(now - 150_000).toISOString());
     if (!tokens?.length) return;
@@ -205,7 +212,7 @@ export class Titan {
     const owner = await this.owner();
 
     for (const a of notable.filter((x) => !toQuote.includes(x))) {
-      await this.db.from("opportunities").insert({
+      const { data: rej } = await this.db.from("opportunities").insert({
         user_id: owner,
         mint: a.t.mint,
         symbol: a.row.symbol,
@@ -214,8 +221,9 @@ export class Titan {
         features: { ...a.f, components: a.pre.components, penalties: a.pre.penalties },
         decision: "rejected",
         reasons: [`score ${a.pre.score} abaixo de ${STRONG_SCORE} (forte)`],
-      });
+      }).select("id").single();
       this.stats.recorded++;
+      if (a.pre.score >= TRACK_MIN_SCORE) await this.track(rej?.id as string | undefined, a, a.pre.score, "rejected", [`score ${a.pre.score}`]);
     }
 
     for (const a of toQuote) {
@@ -236,6 +244,8 @@ export class Titan {
         await this.event("risk_guardian", "veto.raised", a.row.symbol, { mint: a.t.mint, reasons: pre });
       } else {
         sizeUsd = positionSize(portfolio, limits, a.f.liquidityUsd ?? 0, stopDistance);
+        // Conviction: half size for scores below 75 or unlocked LP.
+        sizeUsd = Math.floor(sizeUsd * convictionMultiplier(a.pre.score, a.f.lpUnlocked) * 100) / 100;
         if (sizeUsd < 1) {
           reasons.push("tamanho calculado abaixo de US$ 1");
           await this.event("risk_guardian", "veto.raised", a.row.symbol, { mint: a.t.mint, reasons });
@@ -268,7 +278,7 @@ export class Titan {
               transacoes_5m: a.f.trades5m,
               extensao_sobre_media_1h: a.f.extension,
               volatilidade_1m: a.f.sigma1m,
-              risco_rugcheck: a.f.riskLevel,
+              risco_rugcheck: a.f.lpUnlocked ? "liquidez desbloqueada (sem sinais de concentração de holders)" : a.f.riskLevel,
               custo_ida_volta: rt!.cost,
               score: final.score,
             });
@@ -303,6 +313,7 @@ export class Titan {
         .single();
       this.stats.recorded++;
       await this.event("titan_core", "decision", a.row.symbol, { mint: a.t.mint, decision, reasons, score: finalScore });
+      await this.track(opp?.id as string | undefined, a, finalScore, decision, reasons);
 
       if (decision === "entered" && rt) {
         if (!real) {
@@ -318,7 +329,7 @@ export class Titan {
             volumeM5: a.t.volumeM5,
             riskLevel: a.t.riskLevel,
             priceUsd: a.t.priceUsd,
-            reason: entryReason(finalScore, a.f, rt.cost),
+            reason: entryReason(finalScore, a.f, rt.cost) + sizeNote(a.pre.score, a.f.lpUnlocked),
             aiThesis: aiView?.thesis ?? null,
             opportunityId: (opp?.id as string) ?? null,
             quotedTokenAtomic: rt.tokenAtomic,
@@ -348,7 +359,7 @@ export class Titan {
     aiThesis: string | null,
   ) {
     const owner = await this.owner();
-    const reason = entryReason(score, a.f, rt.cost);
+    const reason = entryReason(score, a.f, rt.cost) + sizeNote(score, a.f.lpUnlocked);
     const { data: pos, error } = await this.db
       .from("positions")
       .insert({
@@ -414,7 +425,7 @@ export class Titan {
     if (!positions?.length) return;
     const { data: tokens } = await this.db
       .from("tokens")
-      .select("mint,symbol,price_usd,liquidity_usd,volume_m5,volume_h1,buys_m5,sells_m5,change_m5,change_h1,market_cap_usd,snapshot_at,risk_level,risk_checked_at")
+      .select(TOKEN_COLS)
       .in("mint", positions.map((p) => p.mint));
     const tokenBy = new Map((tokens ?? []).map((t) => [t.mint as string, toState(t)]));
     const now = Date.now();
@@ -643,7 +654,7 @@ export class Titan {
     const plan = o.quote as unknown as EntryPlan;
     const { data: tok } = await this.db
       .from("tokens")
-      .select("mint,symbol,price_usd,liquidity_usd,volume_m5,volume_h1,buys_m5,sells_m5,change_m5,change_h1,market_cap_usd,snapshot_at,risk_level,risk_checked_at")
+      .select(TOKEN_COLS)
       .eq("mint", plan.mint)
       .single();
     const t = tok ? toState(tok) : null;
@@ -913,6 +924,60 @@ export class Titan {
     }
   }
 
+  // ------------------------------------------------------------------ filter lab
+  /** Starts following a candidate's price for 60 min, entered or not (one per token and bucket every 15 min). */
+  private async track(opportunityId: string | undefined, a: { row: Record<string, unknown>; t: TokenState; f: ReturnType<typeof computeFeatures> }, score: number, decision: string, reasons: string[]) {
+    if (!a.t.priceUsd || a.t.priceUsd <= 0) return;
+    const bucket = bucketFor(decision, score, reasons);
+    const key = `${a.t.mint}|${bucket}`;
+    if (Date.now() - (this.lastTracked.get(key) ?? 0) < 15 * 60_000) return;
+    this.lastTracked.set(key, Date.now());
+    const { error } = await this.db.from("candidate_outcomes").insert({
+      user_id: await this.owner(),
+      opportunity_id: opportunityId ?? null,
+      mint: a.t.mint,
+      symbol: (a.row.symbol as string) ?? null,
+      score,
+      decision,
+      bucket,
+      lp_unlocked: a.f.lpUnlocked,
+      entry_price: a.t.priceUsd,
+    });
+    if (error) this.log("warn", "laboratório: falha ao registrar candidato", { error: error.message });
+  }
+
+  /** Fills 15/30/60-min returns from fresh market prices only (stale prices are skipped, never guessed). */
+  async updateOutcomes() {
+    const since = new Date(Date.now() - 75 * 60_000).toISOString();
+    const { data: rows } = await this.db.from("candidate_outcomes").select("*").is("ret_60", null).gte("created_at", since).limit(500);
+    if (!rows?.length) return;
+    const { data: prices } = await this.db
+      .from("tokens")
+      .select("mint,price_usd,snapshot_at")
+      .in("mint", [...new Set(rows.map((r) => r.mint as string))]);
+    const now = Date.now();
+    const fresh = new Map(
+      (prices ?? [])
+        .filter((p) => p.price_usd != null && p.snapshot_at && now - Date.parse(p.snapshot_at as string) < 180_000)
+        .map((p) => [p.mint as string, { price: Number(p.price_usd), at: p.snapshot_at as string }]),
+    );
+    for (const r of rows) {
+      const px = fresh.get(r.mint as string);
+      if (!px) continue;
+      const ret = px.price / Number(r.entry_price) - 1;
+      const ageMin = (now - Date.parse(r.created_at as string)) / 60_000;
+      const patch: Record<string, unknown> = {
+        max_ret: Math.max(Number(r.max_ret ?? ret), ret),
+        min_ret: Math.min(Number(r.min_ret ?? ret), ret),
+        last_price_at: px.at,
+      };
+      if (ageMin >= 15 && r.ret_15 == null) patch.ret_15 = ret;
+      if (ageMin >= 30 && r.ret_30 == null) patch.ret_30 = ret;
+      if (ageMin >= 60 && r.ret_60 == null) patch.ret_60 = ret;
+      await this.db.from("candidate_outcomes").update(patch).eq("id", r.id);
+    }
+  }
+
   /** After a restart: orders left mid-flight are marked for review; reconciliation verifies the chain. */
   async recoverInterrupted() {
     const { data } = await this.db
@@ -936,7 +1001,7 @@ export class Titan {
     if (!positions?.length) return { ok: false, message: "nenhuma posição aberta" };
     const { data: tokens } = await this.db
       .from("tokens")
-      .select("mint,symbol,price_usd,liquidity_usd,volume_m5,volume_h1,buys_m5,sells_m5,change_m5,change_h1,market_cap_usd,snapshot_at,risk_level,risk_checked_at")
+      .select(TOKEN_COLS)
       .in("mint", positions.map((p) => p.mint));
     const tokenBy = new Map((tokens ?? []).map((t) => [t.mint as string, toState(t)]));
     let n = 0;
@@ -997,6 +1062,7 @@ export class Titan {
 }
 
 function toState(r: Record<string, unknown>): TokenState {
+  const risk = effectiveRisk((r.risk_level as TokenState["riskLevel"]) ?? null, r.risk_flags as { name: string; level: string }[] | null);
   const n = (k: string) => (r[k] == null ? null : Number(r[k]));
   return {
     mint: r.mint as string,
@@ -1010,7 +1076,8 @@ function toState(r: Record<string, unknown>): TokenState {
     changeH1: n("change_h1"),
     marketCapUsd: n("market_cap_usd"),
     snapshotAt: (r.snapshot_at as string) ?? null,
-    riskLevel: (r.risk_level as TokenState["riskLevel"]) ?? null,
+    riskLevel: risk.level,
+    lpUnlocked: risk.lpUnlocked,
     riskCheckedAt: (r.risk_checked_at as string) ?? null,
   };
 }
@@ -1024,6 +1091,30 @@ function toAtomic(v: unknown): string {
 
 function entryReason(score: number, f: ReturnType<typeof computeFeatures>, cost: number) {
   return `score ${score}; momentum 1h ${fmtPct(f.h1)}, 5m ${fmtPct(f.m5)}; compras ${f.buyRatio != null ? Math.round(f.buyRatio * 100) : "?"}%; custo ida e volta ${(cost * 100).toFixed(1)}%`;
+}
+
+function sizeNote(score: number, lpUnlocked: boolean) {
+  if (lpUnlocked) return "; meia posição (liquidez desbloqueada)";
+  if (score < FULL_SIZE_SCORE) return `; meia posição (nota abaixo de ${FULL_SIZE_SCORE})`;
+  return "";
+}
+
+/** Groups candidates for the filter lab by what decided them. */
+function bucketFor(decision: string, score: number, reasons: string[]): string {
+  if (decision === "entered") return "entrou";
+  const r = reasons[0] ?? "";
+  if (decision === "vetoed") {
+    if (r.startsWith("custo de ida e volta")) return "vetado: custo de ida e volta alto";
+    if (r.startsWith("Jupiter") || r.startsWith("sem cotação")) return "vetado: sem cotação de saída";
+    if (r.startsWith("preço mais de")) return "vetado: preço esticado";
+    if (r.startsWith("RugCheck")) return "vetado: risco de golpe (RugCheck)";
+    if (r.startsWith("liquidez")) return "vetado: liquidez baixa";
+    return `vetado: ${r.replace(/[0-9.,%$]+/g, "#").slice(0, 60)}`;
+  }
+  if (r.startsWith("Market Intelligence")) return "rejeitado pela IA";
+  if (r.startsWith("score caiu")) return "rejeitado: nota caiu com o custo real";
+  if (r === "rejeitada pelo dono") return "rejeitado pelo dono";
+  return score >= STRONG_SCORE ? "rejeitado: outro" : `nota ${TRACK_MIN_SCORE}–${STRONG_SCORE - 1} (abaixo do corte)`;
 }
 
 function fmtPct(v: number | null) {

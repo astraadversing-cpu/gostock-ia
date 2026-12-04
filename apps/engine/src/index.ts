@@ -15,7 +15,7 @@ import { Executor } from "./executor.ts";
 import { Source } from "./http.ts";
 import { Pusher } from "./push.ts";
 
-const VERSION = "0.6.0";
+const VERSION = "0.7.0";
 const WORKER_ID = process.env.WORKER_ID ?? "engine-1";
 const COMMAND_POLL_MS = 2_000;
 
@@ -301,6 +301,7 @@ if (titan && jupiter) {
   log("info", "jupiter ativo");
   setTimeout(() => loop(() => titan.hunt(), 60_000, "titan.hunt"), 45_000);
   loop(() => titan.manage(), 30_000, "titan.manage");
+  setTimeout(() => loop(() => titan.updateOutcomes(), 60_000, "titan.lab"), 20_000);
 } else {
   log("warn", "JUPITER_API_KEY ausente: Hunter, paper e execução desligados");
 }

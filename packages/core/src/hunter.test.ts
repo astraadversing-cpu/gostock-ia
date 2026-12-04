@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  convictionMultiplier,
+  effectiveRisk,
   computeFeatures,
   evaluateExit,
   initialStopDistance,
@@ -53,6 +55,7 @@ const strong: Features = {
   liqToMcap: 0.1,
   snapshotAgeS: 30,
   riskLevel: "ok",
+  lpUnlocked: false,
   roundTripCost: 0.01,
 };
 
@@ -162,4 +165,19 @@ test("features from history", () => {
   assert.ok(f.sigma1m! > 0);
   assert.equal(f.volRel, 1.2);
   assert.equal(f.roundTripCost, 0.02);
+});
+
+test("unlocked LP alone is soft risk; holder concentration stays danger", () => {
+  const lp = effectiveRisk("danger", [{ name: "Large Amount of LP Unlocked", level: "danger" }, { name: "Low amount of LP Providers", level: "warn" }]);
+  assert.deepEqual(lp, { level: "warn", lpUnlocked: true });
+  const scam = effectiveRisk("danger", [{ name: "Large Amount of LP Unlocked", level: "danger" }, { name: "Single holder ownership", level: "danger" }]);
+  assert.deepEqual(scam, { level: "danger", lpUnlocked: false });
+  assert.deepEqual(effectiveRisk("danger", [{ name: "Something new", level: "danger" }]), { level: "danger", lpUnlocked: false });
+  assert.deepEqual(effectiveRisk("ok", []), { level: "ok", lpUnlocked: false });
+});
+
+test("conviction sizing: half below 75 or with unlocked LP", () => {
+  assert.equal(convictionMultiplier(72, false), 0.5);
+  assert.equal(convictionMultiplier(80, true), 0.5);
+  assert.equal(convictionMultiplier(80, false), 1);
 });

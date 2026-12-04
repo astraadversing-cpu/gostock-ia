@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { BriefcaseBusiness, CircleDollarSign, FlaskConical, History, Radar } from "lucide-react";
+import { BriefcaseBusiness, CircleDollarSign, FlaskConical, History, Microscope, Radar } from "lucide-react";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { ClosePositionButton } from "@/components/close-position";
 import { Empty, PageHeader, Panel, fmtDateTime, timeAgo } from "@/components/ui";
@@ -17,12 +17,13 @@ const DECISION: Record<string, string> = { entered: "entrou", rejected: "descart
 export default async function OperationsPage() {
   const supabase = await createSupabaseServer();
   const now = Date.now();
-  const [{ data: open }, { data: closed }, { data: sells }, { data: opps }, { data: settings }] = await Promise.all([
+  const [{ data: open }, { data: closed }, { data: sells }, { data: opps }, { data: settings }, { data: lab }] = await Promise.all([
     supabase.from("positions").select("*").in("status", ["open", "closing", "exit_stuck"]).order("opened_at", { ascending: false }),
     supabase.from("positions").select("*").eq("status", "closed").order("closed_at", { ascending: false }).limit(50),
     supabase.from("orders").select("realized_pnl_usd,fee_usd,mode,side,status").in("status", ["finalized", "failed"]),
     supabase.from("opportunities").select("id,symbol,mint,score,decision,reasons,ai,round_trip_cost,size_usd,analysis_ms,created_at").order("created_at", { ascending: false }).limit(25),
     supabase.from("settings").select("paper_capital_usd,mode,trading_enabled").single(),
+    supabase.from("filter_lab").select("bucket,candidates,completed,avg_15,avg_30,avg_60,avg_max,avg_min,win_60").order("candidates", { ascending: false }),
   ]);
 
   const capital = Number(settings?.paper_capital_usd ?? 1000);
@@ -182,6 +183,55 @@ export default async function OperationsPage() {
                           {ai ? `${ai.verdict} ${Math.round((ai.confidence ?? 0) * 100)}%` : "—"}
                         </td>
                         <td className="text-[12px] text-muted max-w-[360px]">{reasons.join(" · ") || "—"}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Panel>
+
+
+        <Panel title="Laboratório de filtros" icon={Microscope} className="lg:col-span-3">
+          <p className="text-[12px] text-muted mb-3">
+            O que aconteceu com o preço 15, 30 e 60 minutos depois de cada candidato (nota 65 ou mais), tenha o bot entrado ou não. Mostra quais filtros barram boas entradas e quais protegem. Preço do mercado, sem custo de compra e venda.
+          </p>
+          {!lab?.length ? (
+            <Empty icon={Microscope} title="Coletando dados">
+              Os primeiros resultados aparecem 15 minutos após os primeiros candidatos. Com 2 a 3 dias de dados as conclusões ficam confiáveis.
+            </Empty>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="tbl min-w-[760px]">
+                <thead>
+                  <tr>
+                    <th>Grupo</th>
+                    <th>Candidatos</th>
+                    <th>Após 15 min</th>
+                    <th>Após 30 min</th>
+                    <th>Após 60 min</th>
+                    <th>Subiram em 60 min</th>
+                    <th>Pico médio</th>
+                    <th>Pior queda média</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {lab.map((g) => {
+                    const p = (v: unknown) => (v == null ? null : Number(v) * 100);
+                    return (
+                      <tr key={g.bucket}>
+                        <td className={g.bucket === "entrou" ? "text-[#1fd17a] font-medium" : ""}>{g.bucket}</td>
+                        <td className="font-mono">
+                          {g.candidates}
+                          <span className="text-muted text-[11px]"> ({g.completed} completos)</span>
+                        </td>
+                        <td className={`font-mono ${pctTone(p(g.avg_15))}`}>{pct(p(g.avg_15))}</td>
+                        <td className={`font-mono ${pctTone(p(g.avg_30))}`}>{pct(p(g.avg_30))}</td>
+                        <td className={`font-mono ${pctTone(p(g.avg_60))}`}>{pct(p(g.avg_60))}</td>
+                        <td className="font-mono">{g.win_60 != null ? `${Math.round(Number(g.win_60) * 100)}%` : "—"}</td>
+                        <td className="font-mono text-[#1fd17a]">{pct(p(g.avg_max))}</td>
+                        <td className="font-mono text-[#ff6b7a]">{pct(p(g.avg_min))}</td>
                       </tr>
                     );
                   })}

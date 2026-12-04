@@ -16,6 +16,8 @@ export interface TokenState {
   snapshotAt: string | null;
   riskLevel: "ok" | "warn" | "danger" | "unknown" | null;
   riskCheckedAt: string | null;
+  /** RugCheck's only "danger" is unlocked LP: allowed with half size (see effectiveRisk). */
+  lpUnlocked?: boolean;
 }
 
 export interface HistoryPoint {
@@ -38,6 +40,7 @@ export interface Features {
   liqToMcap: number | null;
   snapshotAgeS: number | null;
   riskLevel: TokenState["riskLevel"];
+  lpUnlocked: boolean;
   roundTripCost: number | null; // 0.03 = 3 %, from Jupiter quotes
 }
 
@@ -78,6 +81,7 @@ export function computeFeatures(t: TokenState, history: HistoryPoint[], now: num
     liqToMcap: t.liquidityUsd != null && t.marketCapUsd ? t.liquidityUsd / t.marketCapUsd : null,
     snapshotAgeS: t.snapshotAt ? Math.round((now - Date.parse(t.snapshotAt)) / 1000) : null,
     riskLevel: t.riskLevel,
+    lpUnlocked: Boolean(t.lpUnlocked),
     roundTripCost,
   };
 }
@@ -150,6 +154,29 @@ export interface PortfolioState {
   openMints: Set<string>;
   realizedTodayUsd: number;
   peakEquityUsd: number;
+}
+
+// ---------------- Risk classification ----------------
+
+/**
+ * RugCheck "danger" flags that alone do not mean a scam: unlocked LP is very common on memecoin pools.
+ * Real scam signs (holder concentration, mint/freeze authority, anything unknown) stay hard vetoes.
+ */
+export const SOFT_DANGER_FLAGS = new Set(["Large Amount of LP Unlocked"]);
+
+export function effectiveRisk(level: TokenState["riskLevel"], flags: { name: string; level: string }[] | null | undefined): { level: TokenState["riskLevel"]; lpUnlocked: boolean } {
+  if (level !== "danger" || !Array.isArray(flags)) return { level, lpUnlocked: false };
+  const danger = flags.filter((f) => f.level === "danger");
+  if (danger.length > 0 && danger.every((f) => SOFT_DANGER_FLAGS.has(f.name))) return { level: "warn", lpUnlocked: true };
+  return { level, lpUnlocked: false };
+}
+
+/** Score from which a position gets full size; between STRONG_SCORE and this, half size. */
+export const FULL_SIZE_SCORE = 75;
+
+/** Conviction sizing: half size for borderline scores or unlocked LP, full otherwise. */
+export function convictionMultiplier(score: number, lpUnlocked: boolean): number {
+  return score < FULL_SIZE_SCORE || lpUnlocked ? 0.5 : 1;
 }
 
 /** Aggressiveness fixed at "Moderado" by the owner: score ≥ 70 and price up to 60% above the 1h average. */
