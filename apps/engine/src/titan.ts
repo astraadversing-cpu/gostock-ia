@@ -12,6 +12,7 @@ import {
   postQuoteVetoes,
   preQuoteVetoes,
   scoreOpportunity,
+  STRONG_SCORE,
   type HistoryPoint,
   type Limits,
   type OpenPosition,
@@ -212,7 +213,7 @@ export class Titan {
         tier: a.pre.tier,
         features: { ...a.f, components: a.pre.components, penalties: a.pre.penalties },
         decision: "rejected",
-        reasons: [`score ${a.pre.score} abaixo de 75 (forte)`],
+        reasons: [`score ${a.pre.score} abaixo de ${STRONG_SCORE} (forte)`],
       });
       this.stats.recorded++;
     }
@@ -289,7 +290,7 @@ export class Titan {
           mint: a.t.mint,
           symbol: a.row.symbol,
           score: finalScore,
-          tier: finalScore >= 75 ? "strong" : finalScore >= 60 ? "moderate" : "rejected",
+          tier: finalScore >= STRONG_SCORE ? "strong" : finalScore >= 60 ? "moderate" : "rejected",
           features: { ...a.f, components: a.pre.components, penalties: a.pre.penalties },
           decision,
           reasons,

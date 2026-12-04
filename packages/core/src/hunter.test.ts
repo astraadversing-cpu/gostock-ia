@@ -78,7 +78,7 @@ test("Risk Guardian vetoes dangerous, stale, unverified, extended and over-limit
   assert.ok(preQuoteVetoes("A", { ...strong, riskLevel: "danger" }, port(), limits).length);
   assert.ok(preQuoteVetoes("A", { ...strong, riskLevel: "unknown" }, port(), limits).length);
   assert.ok(preQuoteVetoes("A", { ...strong, snapshotAgeS: 400 }, port(), limits).length);
-  assert.ok(preQuoteVetoes("A", { ...strong, extension: 0.6 }, port(), limits).length);
+  assert.ok(preQuoteVetoes("A", { ...strong, extension: 0.7 }, port(), limits).length);
   assert.ok(preQuoteVetoes("A", strong, port({ openMints: new Set(["A"]) }), limits).length);
   assert.ok(preQuoteVetoes("A", strong, port({ openPositions: 3 }), limits).length);
   assert.ok(preQuoteVetoes("A", strong, port({ realizedTodayUsd: -5 }), limits).length);

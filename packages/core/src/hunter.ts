@@ -125,7 +125,7 @@ export function scoreOpportunity(f: Features): ScoreResult {
   c.manipulation = -Math.min(30, penalty);
 
   const score = Math.max(0, Math.min(100, Math.round(Object.values(c).reduce((a, b) => a + b, 0))));
-  return { score, tier: score >= 75 ? "strong" : score >= 60 ? "moderate" : "rejected", components: c, penalties };
+  return { score, tier: score >= STRONG_SCORE ? "strong" : score >= 60 ? "moderate" : "rejected", components: c, penalties };
 }
 
 // ---------------- Risk Guardian ----------------
@@ -152,10 +152,13 @@ export interface PortfolioState {
   peakEquityUsd: number;
 }
 
+/** Aggressiveness fixed at "Moderado" by the owner: score ≥ 70 and price up to 60% above the 1h average. */
+export const STRONG_SCORE = 70;
+
 export const ENTRY_GATES = {
   minLiquidityUsd: 25_000,
   maxSnapshotAgeS: 150,
-  maxExtension: 0.4,
+  maxExtension: 0.6,
   maxRoundTripCost: 0.06,
 };
 
@@ -166,7 +169,7 @@ export function preQuoteVetoes(mint: string, f: Features, p: PortfolioState, l: 
   if (f.riskLevel == null || f.riskLevel === "unknown") v.push("risco do token ainda não verificado");
   if ((f.liquidityUsd ?? 0) < ENTRY_GATES.minLiquidityUsd) v.push(`liquidez abaixo de US$ ${ENTRY_GATES.minLiquidityUsd / 1000} mil`);
   if (f.snapshotAgeS == null || f.snapshotAgeS > ENTRY_GATES.maxSnapshotAgeS) v.push("dados de mercado desatualizados");
-  if (f.extension != null && f.extension > ENTRY_GATES.maxExtension) v.push("preço mais de 40% acima da média da última hora");
+  if (f.extension != null && f.extension > ENTRY_GATES.maxExtension) v.push(`preço mais de ${Math.round(ENTRY_GATES.maxExtension * 100)}% acima da média da última hora`);
   if (p.openMints.has(mint)) v.push("já existe posição neste token");
   if (p.openPositions >= l.maxOpenPositions) v.push("limite de posições simultâneas atingido");
   if (p.realizedTodayUsd <= -l.maxDailyLossUsd) v.push("perda máxima diária atingida");
