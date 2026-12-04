@@ -8,7 +8,7 @@ export function ClosePositionButton({ id, all = false }: { id: string | null; al
   const [armed, setArmed] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, start] = useTransition();
-  if (msg) return <span className="text-[11px] text-[#8fb6ff]">{msg}</span>;
+  if (msg) return <span className="text-[11px] text-[#C9F59A]">{msg}</span>;
   return (
     <button
       className={`${armed ? "btn-stop" : "btn-ghost !border-line"} !h-7 !px-2.5 !text-[11px]`}

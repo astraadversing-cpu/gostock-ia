@@ -64,7 +64,7 @@ export default async function MarketPage({ searchParams }: { searchParams: Promi
         <Panel title="Tokens monitorados" icon={Radar} className="lg:col-span-3 !p-0 overflow-hidden">
           <div className="px-5 pb-3 flex flex-wrap gap-1.5">
             {(Object.keys(SORTS) as SortKey[]).map((k) => (
-              <Link key={k} href={`/mercado?sort=${k}`} className={`chip ${k === sortKey ? "text-ink border-[#176BFF]/60 bg-[#176BFF]/10" : "text-muted"}`}>
+              <Link key={k} href={`/mercado?sort=${k}`} className={`chip ${k === sortKey ? "text-ink border-[#A8F02E]/60 bg-[#A8F02E]/10" : "text-muted"}`}>
                 {SORTS[k].label}
               </Link>
             ))}

@@ -30,7 +30,7 @@ export function Panel({ title, icon: Icon, children, className = "", action }: {
     <section className={`panel p-5 ${className}`}>
       {title && (
         <div className="flex items-center gap-2 mb-3">
-          {Icon && <Icon size={14} className="text-[#347EFF]" />}
+          {Icon && <Icon size={14} className="text-[#B8F548]" />}
           <p className="panel-title">{title}</p>
           {action && <div className="ml-auto">{action}</div>}
         </div>
@@ -43,7 +43,7 @@ export function Panel({ title, icon: Icon, children, className = "", action }: {
 export function Empty({ icon: Icon, title, children }: { icon: LucideIcon; title: string; children?: React.ReactNode }) {
   return (
     <div className="flex flex-col items-center text-center py-10 px-4">
-      <div className="h-11 w-11 rounded-xl border border-line grid place-items-center text-[#347EFF] mb-3">
+      <div className="h-11 w-11 rounded-xl border border-line grid place-items-center text-[#B8F548] mb-3">
         <Icon size={18} />
       </div>
       <p className="text-[14px] font-medium">{title}</p>
@@ -60,5 +60,5 @@ export const LEVEL_DOT: Record<string, string> = {
   critical: "bg-[#ff4d5e]",
   warning: "bg-[#f5a524]",
   success: "bg-[#1fd17a]",
-  info: "bg-[#347EFF]",
+  info: "bg-[#B8F548]",
 };

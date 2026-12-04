@@ -28,12 +28,12 @@ export function PriceChart({ points }: { points: Point[] }) {
         locale: "pt-BR",
         priceFormatter: (p: number) => (p >= 1 ? p.toFixed(4) : p.toPrecision(4)),
       },
-      crosshair: { horzLine: { color: "#347EFF" }, vertLine: { color: "#347EFF" } },
+      crosshair: { horzLine: { color: "#B8F548" }, vertLine: { color: "#B8F548" } },
     });
     const area = chart.addSeries(AreaSeries, {
-      lineColor: "#347EFF",
-      topColor: "rgba(23,107,255,0.35)",
-      bottomColor: "rgba(23,107,255,0.02)",
+      lineColor: "#B8F548",
+      topColor: "rgba(168, 240, 46,0.35)",
+      bottomColor: "rgba(168, 240, 46,0.02)",
       lineWidth: 2,
       priceFormat: { type: "custom", formatter: (p: number) => (p >= 1 ? p.toFixed(4) : p.toPrecision(4)), minMove: 1e-12 },
     });

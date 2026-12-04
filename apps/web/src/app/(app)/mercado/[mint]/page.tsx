@@ -85,7 +85,7 @@ export default async function TokenPage({ params }: { params: Promise<{ mint: st
             <ul className="grid sm:grid-cols-2 gap-2 text-[13px]">
               {flags.map((f, i) => (
                 <li key={i} className="flex items-start gap-2 rounded-lg border border-line px-3 py-2">
-                  <span className={`mt-1.5 h-1.5 w-1.5 rounded-full shrink-0 ${f.level === "danger" ? "bg-[#ff4d5e]" : f.level === "warn" ? "bg-[#f5a524]" : "bg-[#347EFF]"}`} />
+                  <span className={`mt-1.5 h-1.5 w-1.5 rounded-full shrink-0 ${f.level === "danger" ? "bg-[#ff4d5e]" : f.level === "warn" ? "bg-[#f5a524]" : "bg-[#B8F548]"}`} />
                   <span>
                     {f.name}
                     {f.value && <span className="text-muted"> · {f.value}</span>}

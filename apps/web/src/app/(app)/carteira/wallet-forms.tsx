@@ -127,10 +127,10 @@ export function RealTradingPanel({ unlocked, walletReady, hasFunds }: { unlocked
                   setTimeout(refresh, 3000);
                 })
               }
-              className={`text-left rounded-xl border p-3 transition-colors disabled:cursor-not-allowed ${active ? "border-[#176BFF] bg-[#176BFF]/10" : "border-line hover:border-[#347EFF]/60"} ${blocked ? "opacity-50" : ""}`}
+              className={`text-left rounded-xl border p-3 transition-colors disabled:cursor-not-allowed ${active ? "border-[#A8F02E] bg-[#A8F02E]/10" : "border-line hover:border-[#B8F548]/60"} ${blocked ? "opacity-50" : ""}`}
             >
               <p className="text-[13px] font-semibold">
-                {m.label} {active && <span className="text-[#5b95ff] text-[11px]">· ATIVO</span>}
+                {m.label} {active && <span className="text-[#CFFF6B] text-[11px]">· ATIVO</span>}
               </p>
               <p className="text-[11px] text-muted mt-1">{m.desc}</p>
             </button>

@@ -8,12 +8,12 @@ export const metadata: Metadata = {
   description: "Autonomous AI Trading Platform",
   robots: { index: false, follow: false },
   appleWebApp: { capable: true, title: "GoStock.IA", statusBarStyle: "black-translucent" },
-  icons: { icon: "/icon.svg", apple: "/icon.svg" },
+  icons: { icon: [{ url: "/favicon-48.png", sizes: "48x48", type: "image/png" }, { url: "/icon-192.png", sizes: "192x192", type: "image/png" }], apple: "/apple-touch-icon.png" },
   manifest: "/manifest.webmanifest",
 };
 
 export const viewport: Viewport = {
-  themeColor: "#050608",
+  themeColor: "#040705",
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",

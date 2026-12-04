@@ -197,7 +197,7 @@ export default async function WalletPage() {
                       <td className="font-mono">{n(d.amount)}</td>
                       <td className="font-mono">{d.usd_value != null ? usdTxt(n(d.usd_value)) : "—"}</td>
                       <td>{STATUS_PT[d.status] ?? d.status}</td>
-                      <td><a className="text-[#5b95ff] font-mono text-[12px]" href={`https://solscan.io/tx/${d.signature}`} target="_blank" rel="noreferrer">{d.signature.slice(0, 10)}…</a></td>
+                      <td><a className="text-[#CFFF6B] font-mono text-[12px]" href={`https://solscan.io/tx/${d.signature}`} target="_blank" rel="noreferrer">{d.signature.slice(0, 10)}…</a></td>
                     </tr>
                   ))}
                 </tbody>
@@ -223,7 +223,7 @@ export default async function WalletPage() {
                       <td className="font-mono">{n(w.amount)}</td>
                       <td className="font-mono">{w.fee != null ? n(w.fee).toFixed(6) : "—"}</td>
                       <td title={w.error ?? undefined}>{STATUS_PT[w.status] ?? w.status}</td>
-                      <td>{w.signature ? <a className="text-[#5b95ff] font-mono text-[12px]" href={`https://solscan.io/tx/${w.signature}`} target="_blank" rel="noreferrer">{w.signature.slice(0, 10)}…</a> : "—"}</td>
+                      <td>{w.signature ? <a className="text-[#CFFF6B] font-mono text-[12px]" href={`https://solscan.io/tx/${w.signature}`} target="_blank" rel="noreferrer">{w.signature.slice(0, 10)}…</a> : "—"}</td>
                     </tr>
                   ))}
                 </tbody>

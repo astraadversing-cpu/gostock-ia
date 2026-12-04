@@ -25,9 +25,9 @@ export function ApprovalBanner() {
       {list.map((a) => {
         const left = Math.max(0, Math.round((Date.parse(a.expiresAt) - now) / 1000));
         return (
-          <div key={a.id} className="panel p-4 border-[#176BFF]/60 bg-[#176BFF]/10">
+          <div key={a.id} className="panel p-4 border-[#A8F02E]/60 bg-[#A8F02E]/10">
             <div className="flex flex-wrap items-center gap-3">
-              <Zap size={16} className="text-[#5b95ff]" />
+              <Zap size={16} className="text-[#CFFF6B]" />
               <p className="text-[14px] font-semibold">
                 Aprovar compra real: {a.symbol ?? a.mint.slice(0, 6)} · US$ {a.sizeUsd.toFixed(2)}
               </p>
@@ -69,7 +69,7 @@ export function ApprovalBanner() {
           </div>
         );
       })}
-      {msg && <p className="text-[12px] text-[#8fb6ff]">{msg}</p>}
+      {msg && <p className="text-[12px] text-[#C9F59A]">{msg}</p>}
     </div>
   );
 }

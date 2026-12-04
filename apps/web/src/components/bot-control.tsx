@@ -43,7 +43,7 @@ export function BotControl() {
       </button>
       {!online && <p className="text-[12px] text-muted">Motor offline.</p>}
       {online && !hunter && <p className="text-[12px] text-muted">Hunter não instalado (falta JUPITER_API_KEY no motor).</p>}
-      {msg && <p className="text-[12px] text-[#8fb6ff]">{msg}</p>}
+      {msg && <p className="text-[12px] text-[#C9F59A]">{msg}</p>}
       {last?.type === "START_BOT" && last.status === "failed" && <p className="text-[12px] text-[#ff8a95]">Motor recusou: {last.result?.message}</p>}
     </div>
   );

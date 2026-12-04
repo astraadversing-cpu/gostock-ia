@@ -37,10 +37,10 @@ const NAV: { href: string; label: string; icon: LucideIcon; mobile?: boolean }[]
 const STATUS_TONE: Record<BotStatus, string> = {
   OFFLINE: "text-[#ff8a95] border-[#ff4d5e]/40",
   STOPPED: "text-muted border-line",
-  "BOT ONLINE": "text-[#8fb6ff] border-[#176BFF]/50",
-  "MONITORING MARKET": "text-[#8fb6ff] border-[#176BFF]/50",
-  "POSITION OPEN": "text-[#8fb6ff] border-[#176BFF]/50",
-  "EXECUTING ORDER": "text-[#8fb6ff] border-[#176BFF]/50",
+  "BOT ONLINE": "text-[#C9F59A] border-[#A8F02E]/50",
+  "MONITORING MARKET": "text-[#C9F59A] border-[#A8F02E]/50",
+  "POSITION OPEN": "text-[#C9F59A] border-[#A8F02E]/50",
+  "EXECUTING ORDER": "text-[#C9F59A] border-[#A8F02E]/50",
   "PROTECTING PROFITS": "text-[#1fd17a] border-[#1fd17a]/50",
 };
 
@@ -90,7 +90,7 @@ export function AppShell({ displayName, avatarUrl, children }: { displayName: st
             </span>
             <Link href="/alertas" className="relative text-muted hover:text-ink md:hidden" aria-label="Alertas">
               <Bell size={17} />
-              {unread > 0 && <span className="absolute -top-1.5 -right-1.5 min-w-4 h-4 px-1 rounded-full bg-[#176BFF] text-[10px] text-white grid place-items-center">{unread}</span>}
+              {unread > 0 && <span className="absolute -top-1.5 -right-1.5 min-w-4 h-4 px-1 rounded-full bg-[#A8F02E] text-[10px] text-[#06140a] font-semibold grid place-items-center">{unread}</span>}
             </Link>
             <button
               onClick={() => {
@@ -128,8 +128,8 @@ export function AppShell({ displayName, avatarUrl, children }: { displayName: st
               >
                 <n.icon size={14} />
                 {n.label}
-                {n.href === "/alertas" && unread > 0 && <span className="ml-0.5 min-w-4 h-4 px-1 rounded-full bg-[#176BFF] text-[10px] text-white grid place-items-center">{unread}</span>}
-                {isActive(n.href) && <span className="absolute -bottom-[7px] left-3 right-3 h-[2px] rounded-full bg-[#176BFF]" />}
+                {n.href === "/alertas" && unread > 0 && <span className="ml-0.5 min-w-4 h-4 px-1 rounded-full bg-[#A8F02E] text-[10px] text-[#06140a] font-semibold grid place-items-center">{unread}</span>}
+                {isActive(n.href) && <span className="absolute -bottom-[7px] left-3 right-3 h-[2px] rounded-full bg-[#A8F02E]" />}
               </Link>
             ))}
           </div>
@@ -145,7 +145,7 @@ export function AppShell({ displayName, avatarUrl, children }: { displayName: st
       <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 border-t border-line bg-void/95 backdrop-blur pb-[env(safe-area-inset-bottom)]">
         <div className="grid grid-cols-5">
           {NAV.filter((n) => n.mobile).map((n) => (
-            <Link key={n.href} href={n.href} onClick={() => cue("nav")} className={`flex flex-col items-center gap-1 py-2.5 text-[10px] ${isActive(n.href) ? "text-[#5b95ff]" : "text-muted"}`}>
+            <Link key={n.href} href={n.href} onClick={() => cue("nav")} className={`flex flex-col items-center gap-1 py-2.5 text-[10px] ${isActive(n.href) ? "text-[#CFFF6B]" : "text-muted"}`}>
               <n.icon size={20} />
               {n.label}
             </Link>

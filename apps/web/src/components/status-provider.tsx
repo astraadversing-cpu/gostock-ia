@@ -106,7 +106,7 @@ export function StatusProvider({ initialPrefs, children }: { initialPrefs: UiPre
         const { cue, category } = cueForAlert(a);
         sound?.play(cue, category);
         if (prefs.notifications.browser && "Notification" in window && Notification.permission === "granted" && document.visibilityState !== "visible") {
-          new Notification(`GoStock.IA · ${a.title}`, { body: a.body ?? "", tag: a.id, icon: "/icon.svg" });
+          new Notification(`GoStock.IA · ${a.title}`, { body: a.body ?? "", tag: a.id, icon: "/icon-192.png" });
         }
       }
     },

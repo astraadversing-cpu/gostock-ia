@@ -97,7 +97,7 @@ export default function TerminalPage() {
       )}
 
       {d.showAlerts && (
-        <Panel title="Alertas" icon={Bell} action={<Link href="/alertas" className="text-[12px] text-[#5b95ff]">ver todos</Link>}>
+        <Panel title="Alertas" icon={Bell} action={<Link href="/alertas" className="text-[12px] text-[#CFFF6B]">ver todos</Link>}>
           {data && data.alerts.length === 0 && <p className="text-[13px] text-muted">Nenhum alerta ainda.</p>}
           <ul className="space-y-3">
             {data?.alerts.slice(0, 5).map((a) => (

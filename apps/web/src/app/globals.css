@@ -1,14 +1,14 @@
 @import "tailwindcss";
 
 @theme {
-  --color-void: #050608;
-  --color-graphite: #101319;
-  --color-graphite-2: #161a22;
-  --color-line: #222834;
+  --color-void: #040705;
+  --color-graphite: #0c1410;
+  --color-graphite-2: #121c16;
+  --color-line: #1e2c23;
   --color-ink: #e8ecf3;
-  --color-muted: #8a93a6;
-  --color-electric: #176bff;
-  --color-electric-2: #347eff;
+  --color-muted: #8b9a8f;
+  --color-electric: #A8F02E;
+  --color-electric-2: #D9FF47;
   --color-gain: #1fd17a;
   --color-loss: #ff4d5e;
   --color-amber: #f5a524;
@@ -29,7 +29,7 @@ body {
 .text-ink { color: var(--color-ink); }
 
 .panel {
-  background: linear-gradient(180deg, rgba(23, 107, 255, 0.04), transparent 40%), var(--color-graphite);
+  background: linear-gradient(180deg, rgba(168, 240, 46, 0.04), transparent 40%), var(--color-graphite);
   border: 1px solid var(--color-line);
   border-radius: 14px;
 }
@@ -47,7 +47,7 @@ body {
   place-items: center;
   padding: 24px;
   background:
-    radial-gradient(60% 40% at 50% 0%, rgba(23, 107, 255, 0.14), transparent 70%),
+    radial-gradient(60% 40% at 50% 0%, rgba(168, 240, 46, 0.14), transparent 70%),
     var(--color-void);
 }
 
@@ -75,14 +75,14 @@ body {
   outline: none;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
-.field input:focus { border-color: var(--color-electric); box-shadow: 0 0 0 3px rgba(23, 107, 255, 0.2); }
+.field input:focus { border-color: var(--color-electric); box-shadow: 0 0 0 3px rgba(168, 240, 46, 0.2); }
 
 .btn-primary {
   height: 46px;
   padding: 0 18px;
   border-radius: 10px;
   background: var(--color-electric);
-  color: #fff;
+  color: #06140a;
   font-weight: 600;
   font-size: 14px;
   transition: background 0.15s ease, transform 0.1s ease;
@@ -116,7 +116,7 @@ body {
 .btn-stop:disabled { opacity: 0.6; }
 
 .msg-error { font-size: 13px; color: #ff8a95; }
-.msg-info { font-size: 13px; color: #8fb6ff; }
+.msg-info { font-size: 13px; color: #C9F59A; }
 
 .chip {
   display: inline-flex;
@@ -146,7 +146,7 @@ body {
 @keyframes core-burst { 0% { r: 30; opacity: 0.8; } 100% { r: 92; opacity: 0; } }
 @keyframes page-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @keyframes modal-in { from { opacity: 0; transform: translateY(12px) scale(0.98); } to { opacity: 1; transform: none; } }
-@keyframes value-flash { 0% { color: #5b95ff; } 100% { color: inherit; } }
+@keyframes value-flash { 0% { color: #CFFF6B; } 100% { color: inherit; } }
 .core-burst { animation: core-burst 1.6s ease-out infinite; }
 .core-orbit-rev { animation: core-spin 22s linear infinite reverse; transform-origin: 100px 100px; }
 .page-enter { animation: page-in 0.28s ease-out both; }

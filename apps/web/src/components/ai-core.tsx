@@ -1,13 +1,13 @@
 import type { CoreState, MotionLevel } from "@gostock/core";
 
 const COLORS: Record<CoreState, string> = {
-  IDLE: "#347EFF",
-  SCANNING: "#347EFF",
-  ANALYZING: "#5b95ff",
-  BUYING: "#176BFF",
-  HOLDING: "#347EFF",
+  IDLE: "#B8F548",
+  SCANNING: "#B8F548",
+  ANALYZING: "#CFFF6B",
+  BUYING: "#A8F02E",
+  HOLDING: "#B8F548",
   PROFIT: "#1fd17a",
-  SELLING: "#347EFF",
+  SELLING: "#B8F548",
   WARNING: "#f5a524",
   STOPPED: "#3a4252",
 };
