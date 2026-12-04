@@ -43,6 +43,8 @@ const APPROVAL_WINDOW_MS = 90_000;
 const MAX_EXIT_FAILURES = 5;
 /** manage() cycles in a row without a sell quote before an emergency exit is attempted anyway. */
 const EMERGENCY_QUOTE_MISSES = 3;
+/** Below this pool liquidity a position whose exit got stuck is written off as a loss. */
+const WRITE_OFF_MAX_LIQUIDITY_USD = 1_000;
 
 type RealMode = "assisted" | "autonomous";
 interface EntryPlan {
@@ -893,6 +895,13 @@ export class Titan {
         this.exitFailures.set(id, fails);
         const stuck = fails >= MAX_EXIT_FAILURES;
         await this.db.from("orders").update({ status: "failed", error: fill.error, fee_sol: fill.landed ? -fill.solDelta : null, fee_usd: feeUsd }).eq("id", order.id);
+        // No buyers left (pool drained): book it as a realized loss and take it off the open list.
+        const noMarket = (t.liquidityUsd != null && t.liquidityUsd < WRITE_OFF_MAX_LIQUIDITY_USD) || /quote|route/i.test(fill.error ?? "");
+        if (stuck && noMarket) {
+          this.exitFailures.delete(id);
+          await this.writeOff(p, `baixa como perda: sem compradores (${fill.error?.includes("quote") ? "sem cotação" : "liquidez esgotada"})`);
+          return;
+        }
         // A position the bot cannot sell is worth zero in the totals until it is sold.
         await this.db.from("positions").update(stuck ? { status: "exit_stuck", last_value_usd: 0 } : { status: "open" }).eq("id", id);
         if (fails === 1 || stuck) {
@@ -1049,6 +1058,67 @@ export class Titan {
       this.log("warn", "ordens interrompidas no reinício", { count: data.length });
     }
     await this.db.from("positions").update({ status: "open" }).eq("status", "closing");
+  }
+
+  /**
+   * Write-off of a position nobody can buy (rug pull / drained pool). The tokens stay in the wallet,
+   * but the remaining cost is booked as a realized loss, a zero-proceeds sell order keeps every
+   * total honest (results, daily loss, yield) and the position leaves the open list.
+   */
+  private async writeOff(p: Record<string, unknown>, reason: string) {
+    const id = p.id as string;
+    const basis = Number(p.cost_basis_usd ?? 0);
+    const owner = await this.owner();
+    const { data: order } = await this.db
+      .from("orders")
+      .upsert(
+        {
+          user_id: owner,
+          position_id: id,
+          idempotency_key: `writeoff-${id}`,
+          mode: p.mode,
+          side: "sell",
+          mint: p.mint,
+          amount_in: toAtomic(p.qty),
+          expected_out: 0,
+          actual_out: 0,
+          fee_usd: 0,
+          realized_pnl_usd: -basis,
+          status: "finalized",
+          reason,
+          finalized_at: new Date().toISOString(),
+        },
+        { onConflict: "idempotency_key", ignoreDuplicates: true },
+      )
+      .select("id")
+      .maybeSingle();
+    if (!order) return; // already written off
+    if (basis > 0) {
+      await this.wallet!.postLedger(
+        [
+          { account: "positions", asset: "USDC", amount: -basis },
+          { account: "realized_pnl", asset: "USDC", amount: basis },
+        ],
+        "order",
+        order.id as string,
+        `baixa ${p.symbol ?? String(p.mint).slice(0, 6)}`,
+      );
+    }
+    await this.db
+      .from("positions")
+      .update({
+        status: "closed",
+        closed_at: new Date().toISOString(),
+        exit_reason: reason,
+        exit_detail: { written_off: true, tokens_left: String(p.qty) },
+        realized_pnl_usd: Number(p.realized_pnl_usd ?? 0) - basis,
+        cost_basis_usd: 0,
+        last_value_usd: 0,
+        peak_value_usd: 0,
+      })
+      .eq("id", id);
+    await this.alert("critical", "LOSS_REALIZED", "POSIÇÃO BAIXADA COMO PERDA", `${p.symbol ?? String(p.mint).slice(0, 6)}: ninguém compra mais esta moeda. Os US$ ${basis.toFixed(2)} restantes foram lançados como prejuízo e a posição saiu da lista de abertas.`, { position_id: id });
+    await this.event("execution", "position.written_off", p.symbol as string, { position_id: id, basis });
   }
 
   /** CLOSE_POSITION / CLOSE_ALL: manual exit at market, also with the bot stopped. */

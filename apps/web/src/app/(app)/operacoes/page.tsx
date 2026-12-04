@@ -55,6 +55,8 @@ export default async function OperationsPage() {
     ];
     return { rows, any: done.length + opened.length > 0 };
   };
+  // Written-off positions (rug pull, nobody buys) count in the results above but are not listed.
+  const listed = (closed ?? []).filter((p) => !(p.exit_detail as { written_off?: boolean } | null)?.written_off);
   const paperPerf = perf(false);
   const realPerf = perf(true);
   const mode = settings?.mode ?? "paper";
@@ -242,7 +244,7 @@ export default async function OperationsPage() {
         </Panel>
 
         <Panel title="Histórico de operações encerradas" icon={History} className="lg:col-span-3">
-          {!closed?.length ? (
+          {!listed.length ? (
             <Empty icon={History} title="Nenhuma operação encerrada" />
           ) : (
             <div className="overflow-x-auto">
@@ -259,7 +261,7 @@ export default async function OperationsPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {closed.map((p) => {
+                  {listed.map((p) => {
                     const r = Number(p.realized_pnl_usd ?? 0);
                     const summary = (p.exit_detail as { ai_summary?: string } | null)?.ai_summary;
                     return (
