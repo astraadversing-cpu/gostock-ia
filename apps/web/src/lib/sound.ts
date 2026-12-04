@@ -64,9 +64,13 @@ const CUES: Record<SoundCue, Note[]> = {
   ],
 };
 
+/** Gain applied to the cues after the volume slider (peaks 0.1–0.2 → close to full scale). */
+const CUE_BOOST = 5;
+
 class SoundEngine {
   private ctx: AudioContext | null = null;
-  private master: GainNode | null = null;
+  private master: GainNode | null = null; // owner volume for the cues
+  private ambientMaster: GainNode | null = null; // owner volume for the ambient bed (not boosted)
   private ambientNodes: AudioNode[] = [];
   private prefs: UiPrefs["sound"] | null = null;
 
@@ -80,8 +84,24 @@ class SoundEngine {
       const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!Ctx) return false;
       this.ctx = new Ctx();
+      // Owner request (dez/2026): keep the volume slider, but at max the cues must be heard from across the room.
+      // Cue peaks are only 0.1–0.2, so a fixed boost brings them near full scale and a fast limiter keeps
+      // overlapping notes from clipping.
       this.master = this.ctx.createGain();
-      this.master.connect(this.ctx.destination);
+      const boost = this.ctx.createGain();
+      boost.gain.value = CUE_BOOST;
+      const limiter = this.ctx.createDynamicsCompressor();
+      limiter.threshold.value = -2;
+      limiter.knee.value = 0;
+      limiter.ratio.value = 20;
+      limiter.attack.value = 0.002;
+      limiter.release.value = 0.12;
+      // The compressor adds its own makeup gain (~+2 dB here); trim it so peaks stay just under 0 dBFS.
+      const trim = this.ctx.createGain();
+      trim.gain.value = 0.8;
+      this.master.connect(boost).connect(limiter).connect(trim).connect(this.ctx.destination);
+      this.ambientMaster = this.ctx.createGain();
+      this.ambientMaster.connect(this.ctx.destination);
     }
     if (this.ctx.state !== "running") await this.ctx.resume().catch(() => {});
     this.apply();
@@ -94,8 +114,10 @@ class SoundEngine {
   }
 
   private apply() {
-    if (!this.ctx || !this.master || !this.prefs) return;
-    this.master.gain.setTargetAtTime(this.prefs.enabled ? this.prefs.volume : 0, this.ctx.currentTime, 0.05);
+    if (!this.ctx || !this.master || !this.ambientMaster || !this.prefs) return;
+    const v = this.prefs.enabled ? this.prefs.volume : 0;
+    this.master.gain.setTargetAtTime(v, this.ctx.currentTime, 0.05);
+    this.ambientMaster.gain.setTargetAtTime(v, this.ctx.currentTime, 0.05);
     if (this.prefs.enabled && this.prefs.ambient && this.unlocked) this.startAmbient();
     else this.stopAmbient();
   }
@@ -120,7 +142,7 @@ class SoundEngine {
   }
 
   private startAmbient() {
-    if (!this.ctx || !this.master || this.ambientNodes.length) return;
+    if (!this.ctx || !this.ambientMaster || this.ambientNodes.length) return;
     const ctx = this.ctx;
     const out = ctx.createGain();
     out.gain.value = 0.035;
@@ -146,7 +168,7 @@ class SoundEngine {
     a.connect(filter);
     b.connect(filter);
     c.connect(cg).connect(filter);
-    filter.connect(out).connect(this.master);
+    filter.connect(out).connect(this.ambientMaster);
     for (const o of [a, b, c, lfo]) o.start();
     this.ambientNodes = [a, b, c, lfo, out];
   }
