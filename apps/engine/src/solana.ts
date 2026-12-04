@@ -33,7 +33,7 @@ export class SolanaRpc {
 
   constructor(url = process.env.SOLANA_RPC_URL || "https://api.mainnet-beta.solana.com") {
     this.url = url;
-    this.source = new Source("solana_rpc", url.includes("mainnet-beta") ? 300 : 100, 30_000);
+    this.source = new Source("solana_rpc", url.includes("mainnet-beta") ? 300 : 160, 30_000);
   }
 
   async call<T>(method: string, params: unknown[]): Promise<T> {
