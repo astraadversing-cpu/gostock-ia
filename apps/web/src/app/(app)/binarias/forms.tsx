@@ -2,7 +2,7 @@
 
 import { useActionState, useState, useTransition } from "react";
 import { Power, Unplug } from "lucide-react";
-import { removeDerivCredentials, saveBinarySettings, saveDerivCredentials, setBinaryEnabled, type ActionState } from "./actions";
+import { removeDerivCredentials, requestDerivTransfer, saveBinarySettings, saveDerivCredentials, setBinaryEnabled, type ActionState } from "./actions";
 
 function Msg({ s }: { s: ActionState }) {
   if (!s.message) return null;
@@ -206,6 +206,34 @@ export function PowerForm({ enabled, connected, accountType }: { enabled: boolea
           {pending ? "Ligando…" : "Confirmar e ligar"}
         </button>
       </div>
+      <Msg s={state} />
+    </form>
+  );
+}
+
+export function TransferForm({ walletUsd, optionsUsd }: { walletUsd: number | null; optionsUsd: number | null }) {
+  const [state, action, pending] = useActionState(requestDerivTransfer, {});
+  const [dir, setDir] = useState<"to_options" | "to_wallet">("to_options");
+  const max = dir === "to_options" ? walletUsd : optionsUsd;
+  return (
+    <form action={action} className="space-y-3">
+      <div className="seg w-full" role="group" aria-label="Direção">
+        <button type="button" className="flex-1" aria-pressed={dir === "to_options"} onClick={() => setDir("to_options")}>
+          Carteira → Opções
+        </button>
+        <button type="button" className="flex-1" aria-pressed={dir === "to_wallet"} onClick={() => setDir("to_wallet")}>
+          Opções → Carteira
+        </button>
+      </div>
+      <input type="hidden" name="direction" value={dir} />
+      <label className="field">
+        <span>Valor em US${max != null ? ` (disponível ${max.toFixed(2)})` : ""}</span>
+        <input name="amount" inputMode="decimal" placeholder="10,00" required />
+      </label>
+      <CodeField />
+      <button className="btn-primary w-full" disabled={pending}>
+        {pending ? "Enviando…" : dir === "to_options" ? "Transferir para Opções" : "Devolver para a carteira"}
+      </button>
       <Msg s={state} />
     </form>
   );

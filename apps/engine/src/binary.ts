@@ -18,6 +18,7 @@ const DECISION_EVERY_MS = 180_000;
 /** Pause after a contract settles before looking for the next entry. */
 const COOLDOWN_MS = 60_000;
 
+type WalletRow = { wallet_id: string; type: string; balances?: Record<string, { balance?: string }> };
 type AccountRow = { account_id: string; account_type: string; currency: string; balance: number; status: string };
 
 /** Active Options account of the wanted type; when there are several, the one holding the most money. */
@@ -120,11 +121,17 @@ export class BinaryTrader {
 
   // ---------- connection ----------
 
-  private async rest(path: string, creds: { appId: string; token: string }, method = "GET") {
+  private async rest(path: string, creds: { appId: string; token: string }, method = "GET", payload?: Record<string, unknown>) {
     const res = await fetch(`${API}${path}`, {
       method,
-      headers: { authorization: `Bearer ${creds.token}`, "Deriv-App-ID": creds.appId, accept: "application/json" },
-      signal: AbortSignal.timeout(15_000),
+      headers: {
+        authorization: `Bearer ${creds.token}`,
+        "Deriv-App-ID": creds.appId,
+        accept: "application/json",
+        ...(payload ? { "content-type": "application/json" } : {}),
+      },
+      body: payload ? JSON.stringify(payload) : undefined,
+      signal: AbortSignal.timeout(20_000),
     });
     const body = (await res.json().catch(() => ({}))) as { data?: unknown; errors?: { message?: string }[] };
     if (!res.ok) throw new Error(`Deriv HTTP ${res.status}: ${body.errors?.[0]?.message ?? res.statusText}`);
@@ -268,6 +275,7 @@ export class BinaryTrader {
         this.info.balance = Number(cur.balance);
         this.info.balance_at = new Date().toISOString();
       }
+      await this.refreshWallets();
       const best = pickAccount(accounts ?? [], type);
       if (best && best.account_id !== this.info.account_id && this.info.open === 0 && this.watching.size === 0) {
         this.log("info", "deriv: trocando para a conta com saldo", { from: this.info.account_id, to: best.account_id });
@@ -276,6 +284,78 @@ export class BinaryTrader {
     } catch (e) {
       this.log("warn", "deriv: falha ao ler contas", { error: (e as Error).message });
     }
+  }
+
+  /** Deriv wallets (where deposits land). Needs the Payments scope; without it the room explains how to enable it. */
+  private async refreshWallets() {
+    if (!this.creds) return;
+    try {
+      const list = (await this.rest("/wallet/v1/wallets", this.creds)) as WalletRow[];
+      this.info.wallets = (list ?? []).map((w) => ({
+        id: w.wallet_id,
+        type: w.type,
+        balances: Object.fromEntries(Object.entries(w.balances ?? {}).map(([cur, b]) => [cur, Number(b?.balance ?? 0)])),
+      }));
+      this.info.wallets_error = null;
+    } catch (e) {
+      const m = (e as Error).message;
+      this.info.wallets = null;
+      this.info.wallets_error = /HTTP 403/.test(m) ? "sem_permissao" : m.slice(0, 160);
+    }
+  }
+
+  /**
+   * Owner-requested move inside Deriv: wallet → Options (to_options) or Options → wallet (to_wallet).
+   * Only between the owner's own Deriv accounts; nothing leaves Deriv.
+   */
+  async transfer(amount: number, direction: "to_options" | "to_wallet"): Promise<{ ok: boolean; message: string }> {
+    const creds = this.creds ?? (await this.credentials());
+    if (!creds) return { ok: false, message: "Deriv não conectada" };
+    if (!this.info.account_id || this.info.account_type !== "real") return { ok: false, message: "transferências só para a conta REAL de Opções (conecte e escolha conta real)" };
+    if (!(amount > 0)) return { ok: false, message: "valor inválido" };
+    const currency = this.info.currency ?? "USD";
+    let wallets: WalletRow[];
+    try {
+      wallets = ((await this.rest("/wallet/v1/wallets", creds)) as WalletRow[]) ?? [];
+    } catch (e) {
+      const m = (e as Error).message;
+      return { ok: false, message: /HTTP 403/.test(m) ? "o token não tem a permissão Payments: crie um token com Trade + Payments e troque em Gerenciar conexão" : m };
+    }
+    const bal = (w: WalletRow) => Number(w.balances?.[currency]?.balance ?? 0);
+    const holders = wallets.filter((w) => w.balances && currency in w.balances).sort((a, b) => (a.type === "main" ? -1 : 0) - (b.type === "main" ? -1 : 0) || bal(b) - bal(a));
+    const wallet = direction === "to_options" ? holders.find((w) => bal(w) >= amount) : holders[0];
+    if (!wallet) {
+      const have = holders.length ? Math.max(...holders.map(bal)) : 0;
+      return {
+        ok: false,
+        message: direction === "to_options" ? `saldo insuficiente na carteira Deriv em ${currency} (tem ${have.toFixed(2)})` : `nenhuma carteira Deriv em ${currency} para receber`,
+      };
+    }
+    if (direction === "to_wallet" && this.info.balance != null && amount > this.info.balance) {
+      return { ok: false, message: `a conta de Opções tem só ${this.info.balance.toFixed(2)} ${currency}` };
+    }
+    if (direction === "to_wallet" && (this.info.open > 0 || this.watching.size > 0)) return { ok: false, message: "espere o contrato aberto terminar" };
+    try {
+      await this.rest("/wallet/v1/transfers/platforms", creds, "POST", {
+        wallet_id: wallet.wallet_id,
+        amount: amount.toFixed(2),
+        currency,
+        direction: direction === "to_options" ? "from_wallet" : "to_wallet",
+        platform_name: "options",
+        platform_account_id: this.info.account_id,
+        request_id: crypto.randomUUID(),
+        description: "GoStock.IA",
+      });
+    } catch (e) {
+      const m = (e as Error).message;
+      return { ok: false, message: /HTTP 403/.test(m) ? "o token não tem a permissão Payments: crie um token com Trade + Payments e troque em Gerenciar conexão" : m.slice(0, 200) };
+    }
+    this.lastRestBalanceAt = 0; // re-read balances on the next tick
+    this.log("info", "deriv: transferência feita", { amount, direction, account: this.info.account_id });
+    return {
+      ok: true,
+      message: direction === "to_options" ? `${amount.toFixed(2)} ${currency} enviados da carteira Deriv para Opções` : `${amount.toFixed(2)} ${currency} devolvidos de Opções para a carteira Deriv`,
+    };
   }
 
   // ---------- day state ----------

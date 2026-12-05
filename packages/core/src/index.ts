@@ -14,7 +14,8 @@ export type CommandType =
   | "CLOSE_ALL"
   | "APPROVE_ORDER"
   | "REJECT_ORDER"
-  | "CONVERT_SOL";
+  | "CONVERT_SOL"
+  | "BINARY_TRANSFER";
 
 /** Status labels shown in the terminal (spec: BOT ONLINE, MONITORING MARKET, ...). */
 export type BotStatus =
@@ -123,6 +124,10 @@ export interface BinaryInfo {
   ai: string | null;
   /** Options accounts Deriv returned for this token (ids and balances only), to show which one the robot uses. */
   accounts?: { id: string; type: string; status: string; currency: string; balance: number }[];
+  /** Deriv wallets (where deposits land) and their balances per currency. Null when the token lacks the Payments scope. */
+  wallets?: { id: string; type: string; balances: Record<string, number> }[] | null;
+  /** "sem_permissao" when the token has no Payments scope. */
+  wallets_error?: string | null;
 }
 
 export type EngineModule = "market" | "hunter" | "risk" | "execution" | "wallet" | "ai";

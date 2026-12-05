@@ -198,7 +198,7 @@ async function processCommands() {
 }
 
 // Commands that move money run in the background so STOP_BOT is never queued behind a swap.
-const ASYNC_COMMANDS = new Set(["APPROVE_ORDER", "REJECT_ORDER", "CLOSE_POSITION", "CLOSE_ALL", "CONVERT_SOL"]);
+const ASYNC_COMMANDS = new Set(["APPROVE_ORDER", "REJECT_ORDER", "CLOSE_POSITION", "CLOSE_ALL", "CONVERT_SOL", "BINARY_TRANSFER"]);
 const runningAsync = new Set<string>();
 
 async function runAsyncCommand(cmd: CommandRow) {
@@ -208,7 +208,11 @@ async function runAsyncCommand(cmd: CommandRow) {
   runningAsync.add(cmd.id);
   let outcome: { ok: boolean; message: string };
   try {
-    if (!titan) outcome = { ok: false, message: "Titan indisponível (Jupiter ausente)" };
+    if (cmd.type === "BINARY_TRANSFER") {
+      const d = cmd.payload?.direction === "to_wallet" ? "to_wallet" : "to_options";
+      outcome = await binary.transfer(Number(cmd.payload?.amount), d);
+      if (outcome.ok) await supabase.from("alerts").insert({ user_id: cmd.user_id, level: "success", type: "DEPOSIT_CONFIRMED", title: "Binárias: transferência feita", body: outcome.message, data: {} });
+    } else if (!titan) outcome = { ok: false, message: "Titan indisponível (Jupiter ausente)" };
     else if (cmd.type === "APPROVE_ORDER") outcome = await titan.approve(String(cmd.payload?.order_id));
     else if (cmd.type === "REJECT_ORDER") outcome = await titan.reject(String(cmd.payload?.order_id));
     else if (cmd.type === "CLOSE_POSITION") outcome = await titan.closePositions(String(cmd.payload?.position_id));

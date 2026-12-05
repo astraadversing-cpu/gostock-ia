@@ -74,3 +74,18 @@ export async function setBinaryEnabled(_p: ActionState, form: FormData): Promise
   revalidatePath("/binarias");
   return { ok: true, message: on ? "Robô de binárias LIGADO." : "Robô de binárias desligado. Contrato aberto, se houver, termina sozinho no vencimento." };
 }
+
+/** Deriv wallet ⇄ Options account, run by the engine. Money never leaves Deriv. Fresh 2FA code required. */
+export async function requestDerivTransfer(_p: ActionState, form: FormData): Promise<ActionState> {
+  const { error, supabase } = await gate();
+  if (error) return { ok: false, message: error };
+  const amount = num(form.get("amount"));
+  const direction = String(form.get("direction")) === "to_wallet" ? "to_wallet" : "to_options";
+  if (!Number.isFinite(amount) || amount <= 0) return { ok: false, message: "Digite um valor." };
+  const totp = await verifyFreshTotp(supabase, String(form.get("code") ?? ""));
+  if (totp) return { ok: false, message: totp };
+  const { error: e } = await supabase.rpc("request_binary_transfer", { p_amount: amount, p_direction: direction });
+  if (e) return { ok: false, message: rpcMessage(e.message) };
+  revalidatePath("/binarias");
+  return { ok: true, message: "Pedido enviado. Em alguns segundos o resultado aparece abaixo e o saldo atualiza." };
+}

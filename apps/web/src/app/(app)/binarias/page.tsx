@@ -1,9 +1,9 @@
-import { Banknote, Bot, ChartCandlestick, History, KeyRound, SlidersHorizontal } from "lucide-react";
+import { Banknote, Bot, ChartCandlestick, ExternalLink, History, KeyRound, SlidersHorizontal } from "lucide-react";
 import type { WorkerInfo } from "@gostock/core";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { Empty, PageHeader, Panel, fmtDateTime, timeAgo } from "@/components/ui";
 import { createSupabaseServer } from "@/lib/supabase/server";
-import { CredentialsForm, PowerForm, SettingsForm, type SettingsView } from "./forms";
+import { CredentialsForm, PowerForm, SettingsForm, TransferForm, type SettingsView } from "./forms";
 import { BalanceHero } from "./balance-hero";
 
 export const dynamic = "force-dynamic";
@@ -42,11 +42,13 @@ type Trade = {
 export default async function BinaryPage() {
   const supabase = await createSupabaseServer();
   const now = Date.now();
-  const [{ data: st }, { data: trades }, { data: hb }] = await Promise.all([
+  const [{ data: st }, { data: trades }, { data: hb }, { data: cmds }] = await Promise.all([
     supabase.from("binary_settings").select("*").maybeSingle(),
     supabase.from("binary_trades").select("id,direction,symbol,stake,payout,status,profit,confidence,reason,error,account_type,duration,duration_unit,opened_at").order("opened_at", { ascending: false }).limit(50),
     supabase.from("worker_heartbeats").select("info,last_seen").order("last_seen", { ascending: false }).limit(1).maybeSingle(),
+    supabase.from("commands").select("id,status,payload,result,created_at").eq("type", "BINARY_TRANSFER").order("created_at", { ascending: false }).limit(3),
   ]);
+  const transfers = (cmds ?? []) as unknown as { id: string; status: string; payload: { amount: number; direction: string }; result: { message?: string } | null; created_at: string }[];
   const b = (hb?.info as WorkerInfo | undefined)?.binary;
   const usdBrl = (hb?.info as WorkerInfo | undefined)?.fx?.usd_brl ?? null;
   const engineOnline = hb?.last_seen ? now - Date.parse(hb.last_seen as string) < 60_000 : false;
@@ -55,6 +57,7 @@ export default async function BinaryPage() {
   const connected = engineOnline && b?.state === "conectado";
   const list = (trades ?? []) as unknown as Trade[];
   const cur = b?.currency ?? "USD";
+  const walletUsd = b?.wallets ? b.wallets.reduce((m, w) => Math.max(m, w.balances[cur] ?? 0), 0) : null;
   const settled = list.filter((t) => t.status === "won" || t.status === "lost");
   const allProfit = settled.reduce((a, t) => a + Number(t.profit ?? 0), 0);
 
@@ -170,19 +173,52 @@ export default async function BinaryPage() {
           )}
 
           <Panel title={hasCreds ? "Depositar" : "2 · Depositar"} icon={Banknote}>
-            <div className="space-y-2 text-[13px]">
-              <p>
-                O depósito é feito direto na Deriv (site ou app da Deriv → <b>Caixa / Depositar</b>), na conta de <b>Opções</b> {settings.account_type === "real" ? "real" : "demo"}.
-              </p>
+            <div className="space-y-3 text-[13px]">
+              <a href="https://home.deriv.com" target="_blank" rel="noreferrer" className="btn-primary w-full inline-flex items-center justify-center gap-2">
+                <ExternalLink size={15} /> Depositar na Deriv (Pix, cartão, cripto)
+              </a>
               <p className="text-muted text-[12px]">
-                Assim que o dinheiro cair, o saldo aparece aqui sozinho. Saques também são feitos pela Deriv: o robô não tem permissão para tirar dinheiro.
+                Abre a Deriv: toque em <b>Deposit</b>. O dinheiro cai na sua carteira Deriv; depois mande para as Opções aqui embaixo.
               </p>
               {connected && b?.balance != null && (
                 <p className={`text-[12px] ${b.balance >= settings.stake ? "text-[#1fd17a]" : "text-[#f5c46b]"}`}>
                   {b.balance >= settings.stake
-                    ? `Saldo suficiente para ${Math.floor(b.balance / settings.stake)} operação(ões) de ${money(settings.stake, cur)}.`
-                    : `Saldo atual ${money(b.balance, cur)}: deposite pelo menos ${money(settings.stake, cur)} para o robô poder operar.`}
+                    ? `Opções: saldo para ${Math.floor(b.balance / settings.stake)} operação(ões) de ${money(settings.stake, cur)}.`
+                    : `Opções: ${money(b.balance, cur)}. O robô precisa de pelo menos ${money(settings.stake, cur)}.`}
                 </p>
+              )}
+              {hasCreds && (
+                <div className="border-t border-line/60 pt-3 space-y-3">
+                  <p className="panel-title">Transferir dentro da Deriv</p>
+                  {b?.wallets_error === "sem_permissao" ? (
+                    <p className="text-[12px] text-[#f5c46b]">
+                      O token atual não tem a permissão <b>Payments</b>. Na Deriv, em API token, crie um token novo com <b>Trade + Payments</b> e troque em
+                      &quot;Gerenciar conexão&quot; (no card do saldo).
+                    </p>
+                  ) : (
+                    <>
+                      {b?.wallets?.length ? (
+                        <p className="text-[12px] text-muted">
+                          Carteira Deriv:{" "}
+                          {b.wallets
+                            .flatMap((w) => Object.entries(w.balances).map(([c, v]) => `${v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${c}`))
+                            .join(" · ") || "vazia"}
+                        </p>
+                      ) : null}
+                      <TransferForm walletUsd={walletUsd} optionsUsd={connected ? (b?.balance ?? null) : null} />
+                    </>
+                  )}
+                  {transfers.length > 0 && (
+                    <ul className="space-y-1 text-[12px]">
+                      {transfers.map((t) => (
+                        <li key={t.id} className={t.status === "failed" ? "text-[#ff8a95]" : t.status === "done" ? "text-[#1fd17a]" : "text-muted"}>
+                          {timeAgo(t.created_at, now)} · {t.payload.direction === "to_wallet" ? "Opções → carteira" : "carteira → Opções"} {Number(t.payload.amount).toFixed(2)}:{" "}
+                          {t.status === "pending" || t.status === "acked" ? "processando…" : (t.result?.message ?? t.status)}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
               )}
             </div>
           </Panel>
