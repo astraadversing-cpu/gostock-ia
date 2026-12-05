@@ -173,7 +173,7 @@ export class BinaryTrader {
     });
     const body = (await res.json().catch(() => ({}))) as { data?: unknown; errors?: { message?: string }[] };
     if (!res.ok) throw new Error(`Deriv HTTP ${res.status}: ${body.errors?.[0]?.message ?? res.statusText}`);
-    return body.data;
+    return body.data !== undefined ? body.data : body;
   }
 
   private async connect(creds: { appId: string; token: string }, type: "real" | "demo", key: string) {
@@ -370,7 +370,7 @@ export class BinaryTrader {
     if (!this.creds) return;
     try {
       const raw = (await this.rest("/trading/v1/options/legacy/accounts", this.creds)) as { loginids?: Record<string, Record<string, unknown>[]> } | null;
-      this.info.legacy_raw = JSON.stringify(raw).slice(0, 600);
+      this.info.legacy_raw = String(JSON.stringify(raw) ?? "vazio").slice(0, 600);
       const out: { id: string; currency: string; balance: number }[] = [];
       for (const [loginid, list] of Object.entries(raw?.loginids ?? {})) {
         for (const a of Array.isArray(list) ? list : [list]) {
