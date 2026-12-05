@@ -83,7 +83,22 @@ export interface WorkerInfo {
     rpc: string;
   };
   /** Smart-money agent (information only). */
-  smart?: { enabled: boolean; ws: "off" | "connecting" | "open"; watching: number; candidates: number; buysToday: number; lastScan: string | null; parsesToday: number };
+  smart?: {
+    enabled: boolean;
+    ws: "off" | "connecting" | "open";
+    watching: number;
+    candidates: number;
+    buysToday: number;
+    lastScan: string | null;
+    parsesToday: number;
+    /** Copy trading: top traders copied, their buys/sells seen, leaderboard refresh and our copies. */
+    copying?: number;
+    copyBuys?: number;
+    copySells?: number;
+    leadersAt?: string | null;
+    leadersError?: string | null;
+    copy?: { copied: number; skipped: number; lastSkip: string | null; lastLatencyMs: number | null } | null;
+  };
   /** Reference prices for display. Null when the source is unavailable — never invented. */
   fx?: { usd_brl: number | null; sol_usd: number | null; at: string | null; source: string };
 }

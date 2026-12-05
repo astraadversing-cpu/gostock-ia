@@ -9,11 +9,17 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Analyst } from "./ai.ts";
 import type { MarketCollector } from "./market.ts";
 import type { SolanaRpc } from "./solana.ts";
-import { classifyWallet, profileTrades, tradeFromTx, type Trade } from "./smart-core.ts";
+import { classifyWallet, profileTrades, selectLeaders, soldFraction, tradeFromTx, type Trade } from "./smart-core.ts";
+import { Source } from "./http.ts";
+import { sleep } from "./solana.ts";
 
 type Log = (level: "info" | "warn" | "error", msg: string, extra?: Record<string, unknown>) => void;
 
 const MAX_WATCHED = 25;
+/** Copy trading: how many top traders are copied, and how often the leaderboard is refreshed. */
+const MAX_COPIED = 10;
+const LEADERS_REFRESH_MS = 20 * 3_600_000;
+const TRACKER = "https://data.solanatracker.io";
 const MIN_EARLY_BUY_SOL = 0.05;
 /** Daily ceiling of parsed transactions for discovery + profiling (protects the free Helius quota). */
 const DAILY_PARSE_BUDGET = 2_500;
@@ -26,10 +32,29 @@ export interface SmartStats {
   buysToday: number;
   lastScan: string | null;
   parsesToday: number;
+  copying: number;
+  copyBuys: number;
+  copySells: number;
+  leadersAt: string | null;
+  leadersError: string | null;
+}
+
+export interface CopyEvent {
+  wallet: string;
+  name: string | null;
+  mint: string;
+  symbol: string | null;
+  signature: string;
+  detectedMs: number;
 }
 
 export class SmartMoney {
-  stats: SmartStats = { enabled: false, ws: "off", watching: 0, candidates: 0, buysToday: 0, lastScan: null, parsesToday: 0 };
+  stats: SmartStats = { enabled: false, ws: "off", watching: 0, candidates: 0, buysToday: 0, lastScan: null, parsesToday: 0, copying: 0, copyBuys: 0, copySells: 0, leadersAt: null, leadersError: null };
+  /** Copy trading hooks (set by the engine): a copied trader bought / sold `fraction` of a token. */
+  onCopyBuy: ((e: CopyEvent) => Promise<void>) | null = null;
+  onCopySell: ((e: CopyEvent & { fraction: number }) => Promise<void>) | null = null;
+  private copied = new Map<string, string | null>(); // wallet → display name
+  private readonly tracker: Source | null;
   /** Called for every buy by a watched wallet (lab tracking). */
   onBuy: ((mint: string, symbol: string | null, wallets: number) => Promise<void>) | null = null;
   solUsd: number | null = null;
@@ -55,6 +80,75 @@ export class SmartMoney {
     this.ai = ai;
     this.log = log;
     this.stats.enabled = rpc.isDedicated;
+    const key = process.env.SOLANA_TRACKER_API_KEY?.trim();
+    this.tracker = key ? new Source("solanatracker", 400, 20_000, { "x-api-key": key }) : null;
+    if (!key) this.stats.leadersError = "SOLANA_TRACKER_API_KEY ausente";
+  }
+
+  get trackerSource() {
+    return this.tracker;
+  }
+
+  // ------------------------------------------------------------------ copy trading: who to copy
+  /**
+   * Owner request (dez/2026): copy the traders with the most profit (longest window available: 90 days)
+   * that are also profitable in the last 30 days. Refreshed about once a day (free plan: 2,500 requests/month).
+   */
+  async importLeaders(force = false) {
+    if (!this.tracker) return;
+    const { data: cfg } = await this.db.from("app_config").select("value").eq("key", "copy_leaders_at").maybeSingle();
+    const last = cfg?.value ? Date.parse(cfg.value as string) : 0;
+    this.stats.leadersAt = last ? new Date(last).toISOString() : null;
+    if (!force && last && Date.now() - last < LEADERS_REFRESH_MS) return;
+    const q = (days: number, minTrades: number, minDays: number, extra = "") =>
+      `${TRACKER}/v2/pnl/leaderboard/top?days=${days}&sort=realized&direction=desc&limit=100&excludeArbitrage=true&minTrades=${minTrades}&minDays=${minDays}&minInvested=100${extra}`;
+    let top90: unknown[];
+    let top30: unknown[];
+    try {
+      const a = (await this.tracker.getJson(q(90, 40, 20, "&maxSingleTokenPct=35&minWinRate=40"), 1)) as { traders?: unknown[] };
+      const b = (await this.tracker.getJson(q(30, 15, 7), 1)) as { traders?: unknown[] };
+      top90 = Array.isArray(a?.traders) ? a.traders : [];
+      top30 = Array.isArray(b?.traders) ? b.traders : [];
+    } catch (e) {
+      this.stats.leadersError = (e as Error).message.slice(0, 200);
+      this.log("warn", "falha ao buscar ranking de traders", { error: this.stats.leadersError });
+      return;
+    }
+    const leaders = selectLeaders(top90, top30, MAX_COPIED);
+    if (!leaders.length) {
+      this.stats.leadersError = `ranking sem traders elegíveis (90d: ${top90.length}, 30d: ${top30.length})`;
+      return;
+    }
+    const now = new Date().toISOString();
+    const keep = new Set(leaders.map((l) => l.wallet));
+    const { data: old } = await this.db.from("smart_wallets").select("address").eq("status", "copy");
+    for (const o of old ?? []) {
+      if (!keep.has(o.address as string)) await this.db.from("smart_wallets").update({ status: "candidate", reason: "saiu do top de lucro", updated_at: now }).eq("address", o.address);
+    }
+    for (const l of leaders) {
+      await this.db.from("smart_wallets").upsert(
+        {
+          address: l.wallet,
+          status: "copy",
+          source: "leaderboard",
+          display_name: l.name,
+          reason: `top lucro 90d: US$ ${Math.round(l.realized90).toLocaleString("pt-BR")} · 30d: US$ ${Math.round(l.realized30).toLocaleString("pt-BR")}`,
+          realized_usd_90d: l.realized90,
+          realized_usd_30d: l.realized30,
+          win_rate: l.winRate,
+          trades_90d: l.trades90,
+          tx_per_day: l.tradesPerDay,
+          profiled_at: now,
+          updated_at: now,
+        },
+        { onConflict: "address" },
+      );
+    }
+    await this.db.from("app_config").upsert({ key: "copy_leaders_at", value: now, updated_at: now });
+    this.stats.leadersAt = now;
+    this.stats.leadersError = null;
+    this.log("info", "traders para copiar atualizados", { count: leaders.length, top: leaders[0]?.name ?? leaders[0]?.wallet.slice(0, 6) });
+    await this.refreshWatchList();
   }
 
   private budgetLeft(n: number) {
@@ -241,6 +335,7 @@ export class SmartMoney {
 
   // ------------------------------------------------------------------ C) real-time watch
   async refreshWatchList() {
+    const { data: copy } = await this.db.from("smart_wallets").select("address,display_name").eq("status", "copy").order("realized_usd_90d", { ascending: false, nullsFirst: false }).limit(MAX_COPIED);
     const { data: top } = await this.db
       .from("smart_wallets")
       .select("address")
@@ -249,7 +344,9 @@ export class SmartMoney {
       .limit(MAX_WATCHED);
     const { count } = await this.db.from("smart_wallets").select("address", { count: "exact", head: true }).eq("status", "candidate");
     this.stats.candidates = count ?? 0;
-    const next = new Set((top ?? []).map((t) => t.address as string));
+    this.copied = new Map((copy ?? []).map((c) => [c.address as string, (c.display_name as string) ?? null]));
+    this.stats.copying = this.copied.size;
+    const next = new Set([...this.copied.keys(), ...(top ?? []).map((t) => t.address as string)].slice(0, MAX_WATCHED + MAX_COPIED));
     const changed = next.size !== this.watched.size || [...next].some((a) => !this.watched.has(a));
     this.watched = next;
     this.stats.watching = next.size;
@@ -283,7 +380,9 @@ export class SmartMoney {
       for (const wallet of this.watched) {
         const id = this.reqId++;
         this.pending.set(id, wallet);
-        ws.send(JSON.stringify({ jsonrpc: "2.0", id, method: "logsSubscribe", params: [{ mentions: [wallet] }, { commitment: "confirmed" }] }));
+        // Copied traders: "processed" is the earliest notification the node can give (~0.4 s after the slot).
+        const commitment = this.copied.has(wallet) ? "processed" : "confirmed";
+        ws.send(JSON.stringify({ jsonrpc: "2.0", id, method: "logsSubscribe", params: [{ mentions: [wallet] }, { commitment }] }));
       }
       ping = setInterval(() => ws.readyState === ws.OPEN && ws.send(JSON.stringify({ jsonrpc: "2.0", id: this.reqId++, method: "getHealth" })), 50_000);
     });
@@ -322,13 +421,38 @@ export class SmartMoney {
     });
   }
 
+  /** A "processed" notification can arrive before the transaction is readable at "confirmed": retry briefly. */
+  private async parseSoon(signature: string) {
+    for (let i = 0; i < 8; i++) {
+      const tx = await this.parse(signature, "confirmed");
+      if (tx?.meta) return tx;
+      await sleep(350);
+    }
+    return null;
+  }
+
   private async handleActivity(wallet: string, signature: string) {
     if (this.seen.has(signature)) return;
     this.seen.add(signature);
     if (this.seen.size > 5_000) this.seen = new Set([...this.seen].slice(-2_000));
-    const tx = await this.parse(signature, "confirmed");
+    const detectedMs = Date.now();
+    const isCopied = this.copied.has(wallet);
+    const tx = isCopied ? await this.parseSoon(signature) : await this.parse(signature, "confirmed");
     const tr = tx ? tradeFromTx(tx, wallet, this.solUsd) : null;
-    if (!tr || tr.side !== "buy" || tr.sol < MIN_EARLY_BUY_SOL) return;
+    if (!tr) return;
+    if (isCopied && tr.side === "sell" && this.onCopySell) {
+      const fraction = soldFraction(tx!, wallet, tr.mint) ?? 1;
+      this.stats.copySells++;
+      const { data: tok } = await this.db.from("tokens").select("symbol").eq("mint", tr.mint).maybeSingle();
+      void this.onCopySell({ wallet, name: this.copied.get(wallet) ?? null, mint: tr.mint, symbol: (tok?.symbol as string) ?? null, signature, detectedMs, fraction }).catch(() => {});
+      return;
+    }
+    if (tr.side !== "buy" || tr.sol < MIN_EARLY_BUY_SOL) return;
+    if (isCopied && this.onCopyBuy) {
+      this.stats.copyBuys++;
+      // Fire the copy first; bookkeeping below must not delay it.
+      void this.onCopyBuy({ wallet, name: this.copied.get(wallet) ?? null, mint: tr.mint, symbol: null, signature, detectedMs }).catch(() => {});
+    }
     const now = new Date();
     const { data: tok } = await this.db.from("tokens").select("symbol").eq("mint", tr.mint).maybeSingle();
     const symbol = (tok?.symbol as string) ?? null;

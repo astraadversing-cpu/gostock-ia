@@ -68,6 +68,8 @@ interface EntryPlan {
   quotedSellUsd: number;
   roundTripCost: number;
   lpUnlocked?: boolean;
+  /** Copy trading: wallet of the trader this entry copies. */
+  copiedFrom?: string | null;
 }
 
 export interface HunterStats {
@@ -435,6 +437,117 @@ export class Titan {
     this.log("info", "posição paper aberta", { symbol: a.row.symbol, size_usd: sizeUsd, score });
   }
 
+  // ------------------------------------------------------------------ copy trading
+  /** Fresh token data for a copy (set by the engine: DexScreener + RugCheck right now). */
+  refreshToken: ((mint: string) => Promise<boolean>) | null = null;
+  private copyInFlight = new Set<string>();
+  copyStats = { copied: 0, skipped: 0, lastSkip: null as string | null, lastLatencyMs: null as number | null };
+
+  /**
+   * Owner request (dez/2026): a copied top trader bought `mint` → buy it too, as fast as possible.
+   * Safety filters still apply (real money unlocked, limits, RugCheck, locked liquidity, minimum liquidity,
+   * quarantine, a real sell quote); the score/momentum filters and the AI opinion are skipped for speed.
+   */
+  async copyBuy(e: { wallet: string; name: string | null; mint: string; signature: string; detectedMs: number }) {
+    if (this.copyInFlight.has(e.mint)) return;
+    this.copyInFlight.add(e.mint);
+    const who = e.name ?? `${e.wallet.slice(0, 4)}…${e.wallet.slice(-4)}`;
+    const skip = async (reason: string, extra: Record<string, unknown> = {}) => {
+      this.copyStats.skipped++;
+      this.copyStats.lastSkip = `${who}: ${reason}`;
+      await this.event("copy_trader", "copy.skipped", e.mint, { wallet: e.wallet, reason, signature: e.signature, ...extra });
+    };
+    try {
+      const s = await this.settings();
+      if (!s?.trading_enabled) return void (await skip("bot parado"));
+      if (s.mode === "paper") return void (await skip("modo simulação"));
+      const block = await this.realBlock(s);
+      if (block) return void (await skip(block));
+      const limits = { ...this.limits(s), maxPerTradeUsd: Math.min(this.limits(s).maxPerTradeUsd, REAL_MAX_TRADE_USD) };
+      const [portfolio, fresh] = await Promise.all([this.realPortfolio(), this.refreshToken ? this.refreshToken(e.mint) : Promise.resolve(false)]);
+      if (!fresh) return void (await skip("token sem dados de mercado"));
+      const { data: row } = await this.db.from("tokens").select(TOKEN_COLS).eq("mint", e.mint).single();
+      if (!row) return void (await skip("token sem dados de mercado"));
+      const t = toState(row);
+      const now = Date.now();
+      const f = computeFeatures(t, [], now);
+      const reasons = preQuoteVetoes(e.mint, f, portfolio, limits).filter((r) => !r.startsWith("preço mais de"));
+      const stopDistance = initialStopDistance(null);
+      const sizeUsd = reasons.length ? 0 : positionSize(portfolio, limits, f.liquidityUsd ?? 0, stopDistance);
+      if (!reasons.length && sizeUsd < 1) reasons.push("tamanho de posição abaixo de US$ 1");
+      let rt: Awaited<ReturnType<Jupiter["roundTrip"]>> | null = null;
+      if (!reasons.length) {
+        try {
+          rt = await this.jupiter.roundTrip(e.mint, sizeUsd);
+          reasons.push(...postQuoteVetoes(rt.cost, limits));
+        } catch (err) {
+          reasons.push(`Jupiter: ${(err as Error).message}`);
+        }
+      }
+      const symbol = (row.symbol as string) ?? null;
+      const { data: opp } = await this.db
+        .from("opportunities")
+        .insert({
+          user_id: await this.owner(),
+          mint: e.mint,
+          symbol,
+          score: 0,
+          tier: "strong",
+          features: { ...f, copy: { wallet: e.wallet, name: e.name, signature: e.signature } },
+          decision: reasons.length ? "vetoed" : "entered",
+          reasons: reasons.length ? reasons : [`cópia de ${who}`],
+          size_usd: reasons.length ? null : sizeUsd,
+          round_trip_cost: rt?.cost ?? null,
+        })
+        .select("id")
+        .single();
+      if (reasons.length) return void (await skip(reasons[0]!, { reasons }));
+      const plan: EntryPlan = {
+        mint: e.mint,
+        symbol,
+        sizeUsd,
+        score: 0,
+        stopDistance,
+        liquidityUsd: f.liquidityUsd,
+        volumeM5: t.volumeM5,
+        riskLevel: t.riskLevel,
+        priceUsd: t.priceUsd,
+        reason: `cópia de ${who} (top lucro 90 dias); custo ida e volta ${((rt!.cost ?? 0) * 100).toFixed(1)}%`,
+        aiThesis: null,
+        opportunityId: (opp?.id as string) ?? null,
+        quotedTokenAtomic: rt!.tokenAtomic,
+        quotedSellUsd: rt!.sellUsd,
+        roundTripCost: rt!.cost,
+        lpUnlocked: f.lpUnlocked,
+        copiedFrom: e.wallet,
+      };
+      this.copyStats.lastLatencyMs = Date.now() - e.detectedMs;
+      if (s.mode === "assisted") await this.requestApproval(plan);
+      else await this.openReal(plan, "autonomous", null);
+      this.copyStats.copied++;
+      this.log("info", "cópia executada", { trader: who, symbol, size_usd: sizeUsd, ms_since_detected: Date.now() - e.detectedMs });
+    } catch (err) {
+      await skip(`erro: ${(err as Error).message.slice(0, 120)}`);
+    } finally {
+      this.copyInFlight.delete(e.mint);
+    }
+  }
+
+  /** A copied trader sold part of `mint`: sell the same share of our copy (everything from 90% up). */
+  async copySell(e: { wallet: string; name: string | null; mint: string; fraction: number }) {
+    if (e.fraction < 0.15) return; // small trims are noise for a position this size
+    const { data: positions } = await this.db.from("positions").select("*").eq("status", "open").eq("mint", e.mint).eq("copied_from", e.wallet);
+    if (!positions?.length) return;
+    const { data: row } = await this.db.from("tokens").select(TOKEN_COLS).eq("mint", e.mint).maybeSingle();
+    const t: TokenState = row ? toState(row) : ({ mint: e.mint } as TokenState);
+    const who = e.name ?? `${e.wallet.slice(0, 4)}…${e.wallet.slice(-4)}`;
+    const fraction = e.fraction >= 0.9 ? 1 : e.fraction;
+    for (const p of positions) {
+      if (p.mode === "paper") continue;
+      await this.sellReal(p, t, fraction, `cópia: ${who} vendeu ${Math.round(e.fraction * 100)}% da posição`);
+    }
+  }
+
   // ------------------------------------------------------------------ manage
   /** Runs even with the bot stopped: STOP blocks new entries, never protection of open positions. */
   async manage() {
@@ -495,6 +608,7 @@ export class Titan {
         realizedUsd: Number(p.realized_pnl_usd ?? 0),
         entryCostUsd: Number(p.cost_usd ?? 0),
         lpUnlocked: Boolean(p.entry_lp_unlocked),
+        copied: Boolean(p.copied_from),
       };
       const d = evaluateExit(open, value, t, now);
       await this.db
@@ -840,6 +954,7 @@ export class Titan {
         peak_volume_m5: plan.volumeM5,
         entry_risk_level: plan.riskLevel,
         entry_lp_unlocked: Boolean(plan.lpUnlocked),
+        copied_from: plan.copiedFrom ?? null,
         entry_reason: plan.aiThesis ? `${plan.reason}. IA: ${plan.aiThesis.slice(0, 200)}` : plan.reason,
         opportunity_id: plan.opportunityId,
         last_check_at: new Date().toISOString(),

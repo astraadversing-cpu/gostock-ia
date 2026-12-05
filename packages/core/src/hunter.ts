@@ -270,6 +270,8 @@ export interface OpenPosition {
   entryCostUsd?: number;
   /** Entered with unlocked LP: the creator can drain the pool at any time → "modo relâmpago". */
   lpUnlocked?: boolean;
+  /** Copy trade: the copied trader decides profit-taking (we sell when they sell); only protective exits apply here. */
+  copied?: boolean;
 }
 
 /**
@@ -277,6 +279,9 @@ export interface OpenPosition {
  * steadily for ~35 min and were drained at once. Take a quick +10% net or leave after 20 min, whatever comes first.
  */
 export const FLASH_EXIT = { takeProfitPct: 0.1, maxHoldMin: 20 };
+
+/** Copy trades: trailing distance from the peak before we leave on our own (the trader usually exits first). */
+export const COPY_TRAIL = 0.3;
 
 /**
  * Owner rule (dez/2026): once a trade is up this much net (fees included) on what was invested, sell it all
@@ -301,6 +306,13 @@ export function evaluateExit(pos: OpenPosition, valueUsd: number, t: TokenState,
   if (t.liquidityUsd != null && t.liquidityUsd < 0.8 * pos.entryLiquidityUsd) return { action: "exit", reason: "liquidez caiu mais de 20% desde a entrada", stopRet };
   const invested = pos.entryCostUsd && pos.entryCostUsd > 0 ? pos.entryCostUsd : pos.costBasisUsd;
   const netProfit = (pos.realizedUsd ?? 0) + valueUsd - pos.costBasisUsd;
+  // Copy trades: the trader decides when to take profit (we sell when they sell). We only keep the
+  // protective exits: risk/liquidity above, the initial stop, and a wide trailing (30% off the peak).
+  if (pos.copied) {
+    const copyStop = trailing ? peakRet - Math.max(COPY_TRAIL, pos.stopDistance) : -pos.stopDistance;
+    if (ret <= copyStop) return { action: "exit", reason: trailing ? "cópia: proteção de lucro (caiu 30% do pico)" : "cópia: stop inicial atingido", stopRet: copyStop };
+    return { action: "hold", stopRet: copyStop };
+  }
   if (pos.lpUnlocked && invested > 0) {
     if (netProfit / invested >= FLASH_EXIT.takeProfitPct) {
       return { action: "exit", reason: `modo relâmpago: lucro de +${Math.round((netProfit / invested) * 100)}% (+US$ ${netProfit.toFixed(2)}) garantido antes do criador poder tirar a liquidez`, stopRet };

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { classifyWallet, profileTrades, tradeFromTx, WSOL_MINT, type Trade } from "./smart-core.ts";
+import { classifyWallet, profileTrades, selectLeaders, soldFraction, tradeFromTx, WSOL_MINT, type Trade } from "./smart-core.ts";
 import type { ParsedTx } from "./solana.ts";
 
 const W = "Wa11et1111111111111111111111111111111111111";
@@ -47,4 +47,35 @@ test("profile and classification", () => {
   const sniper = profileTrades([t("A", "buy", 1, 0), t("A", "sell", 2, 0.2)]);
   assert.equal(classifyWallet(sniper).status, "rejected");
   assert.equal(classifyWallet({ ...p, closedTrades: 3 }).status, "candidate");
+});
+
+test("copy trading: leaderboard selection keeps profitable humans that are also up in the last 30 days", () => {
+  const e = (wallet: string, realized: number, extra: Record<string, unknown> = {}) => ({
+    wallet,
+    period: { realized, tradingDays: 60 },
+    counts: { trades: 600 },
+    winRate: 55,
+    identity: {},
+    ...extra,
+  });
+  const top90 = [
+    e("A", 500_000),
+    e("B", 400_000, { identity: { type: "bot" } }),
+    e("C", 300_000, { counts: { trades: 60_000 } }), // 1000 trades/day
+    e("D", 200_000),
+    e("E", 100_000),
+    e("F", -5),
+  ];
+  const top30 = [e("A", 20_000), e("D", -1_000), e("E", 5_000), e("C", 10_000)];
+  const out = selectLeaders(top90, top30, 10);
+  assert.deepEqual(out.map((l) => l.wallet), ["A", "E"]);
+  assert.equal(out[0]!.winRate, 0.55);
+  assert.equal(out[0]!.realized30, 20_000);
+});
+
+test("copy trading: share of the balance a sell transaction sold", () => {
+  const sell = tx(1, 1.5, [[MEME, "1000"]], [[MEME, "250"]]);
+  assert.equal(soldFraction(sell, W, MEME), 0.75);
+  const buy = tx(1.5, 1, [[MEME, "250"]], [[MEME, "1000"]]);
+  assert.equal(soldFraction(buy, W, MEME), null);
 });

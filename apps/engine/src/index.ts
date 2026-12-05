@@ -51,6 +51,10 @@ if (titan) {
   titan.smartBuyers = (minutes) => smart.recentBuyers(minutes);
   titan.priceFallback = (mints) => market.prices(mints);
   smart.onBuy = (mint, symbol, wallets) => titan.trackSmart(mint, symbol, wallets);
+  // Copy trading: copied top traders' buys and sells are mirrored in real time.
+  titan.refreshToken = (mint) => market.refreshToken(mint);
+  smart.onCopyBuy = (e) => titan.copyBuy(e);
+  smart.onCopySell = (e) => titan.copySell(e);
 }
 const fxSource = new Source("fx", 2_000, 8_000);
 const fx: NonNullable<WorkerInfo["fx"]> = { usd_brl: null, sol_usd: null, at: null, source: "AwesomeAPI (USD-BRL) · Jupiter (SOL)" };
@@ -97,7 +101,7 @@ async function beat(status: string) {
     executing_orders: titan?.executing ?? 0,
     protecting: (titan?.openPositions ?? 0) > 0,
     wallet: wallet.info(),
-    smart: smart.stats,
+    smart: { ...smart.stats, copy: titan?.copyStats ?? null },
     fx,
     last_error: lastError && Date.now() - lastErrorAt < 600_000 ? lastError : null,
     hunter: titan ? { ...titan.stats, ai_model: analyst.model, ai_status: !analyst.enabled ? analyst.disabledReason : analyst.stats.answered === 0 && analyst.stats.failed > 0 ? aiProblem(analyst.stats.lastError) : "ativo", ai_stats: analyst.stats } : undefined,
@@ -291,7 +295,7 @@ loop(processCommands, COMMAND_POLL_MS, "commands");
 loop(() => market.discover(), 60_000, "market.discover");
 setTimeout(() => loop(() => market.snapshot(), 60_000, "market.snapshot"), 15_000);
 setTimeout(() => loop(() => market.checkRisk(), 20_000, "market.risk"), 30_000);
-loop(() => market.flushSourceStats([analyst.source, rpc.source, fxSource, ...(jupiter ? [jupiter.source] : [])]), 30_000, "market.sources");
+loop(() => market.flushSourceStats([analyst.source, rpc.source, fxSource, ...market.copySources, ...(smart.trackerSource ? [smart.trackerSource] : []), ...(jupiter ? [jupiter.source] : [])]), 30_000, "market.sources");
 // Lock-screen notifications (Web Push) for every new alert
 const pusher = new Pusher(supabase, (level, msg, extra) => log(level, msg, extra));
 try {
@@ -383,6 +387,8 @@ setTimeout(() => loop(() => market.prune(), 3_600_000, "market.prune"), 120_000)
 // Smart Money agent (needs the dedicated RPC): discovery, profiling, real-time watch.
 if (smart.stats.enabled) {
   setTimeout(() => loop(() => smart.refreshWatchList(), 600_000, "smart.watch"), 30_000);
+  // Top traders to copy: checked hourly, refreshed from the leaderboard about once a day.
+  setTimeout(() => loop(() => smart.importLeaders(), 3_600_000, "smart.leaders"), 15_000);
   setTimeout(() => loop(() => smart.discover(), 1_800_000, "smart.discover"), 180_000);
   setTimeout(() => loop(() => smart.profile(), 1_200_000, "smart.profile"), 420_000);
 } else {

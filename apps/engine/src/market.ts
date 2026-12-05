@@ -229,6 +229,63 @@ export class MarketCollector {
     this.trackedCount = trackedSet.size + newlyTracked.size - untrack.length;
   }
 
+  // ---------- copy trading: one token, right now ----------
+  /** Dedicated sources so a copy is not stuck behind the regular scan queues. */
+  private readonly fast = { dex: new Source("dexscreener_copy", 250, 6_000), rug: new Source("rugcheck_copy", 500, 6_000) };
+
+  /**
+   * Fresh market data and risk for a token a copied trader just bought: DexScreener snapshot and RugCheck
+   * (reused if checked in the last 30 min), fetched in parallel and saved to `tokens`. Returns false if no pair.
+   */
+  async refreshToken(mint: string): Promise<boolean> {
+    const { data: cur } = await this.db.from("tokens").select("risk_checked_at").eq("mint", mint).maybeSingle();
+    const riskFresh = cur?.risk_checked_at && Date.now() - Date.parse(cur.risk_checked_at as string) < 30 * 60_000;
+    const [dex, rug] = await Promise.all([
+      this.fast.dex.getJson(`${DEX}/tokens/v1/solana/${mint}`, 1).catch(() => null),
+      riskFresh ? Promise.resolve(undefined) : this.fast.rug.getJson(`${RUG}/v1/tokens/${mint}/report/summary`, 1).catch(() => null),
+    ]);
+    const s = dex ? bestSnapshots(dex).get(mint) : undefined;
+    if (!s) return false;
+    const ts = new Date().toISOString();
+    const row: Record<string, unknown> = {
+      mint,
+      symbol: s.symbol,
+      name: s.name,
+      pair_address: s.pairAddress,
+      dex_id: s.dexId,
+      pair_created_at: s.pairCreatedAt,
+      price_usd: s.priceUsd,
+      liquidity_usd: s.liquidityUsd,
+      volume_m5: s.volumeM5,
+      volume_h1: s.volumeH1,
+      volume_h24: s.volumeH24,
+      buys_m5: s.buysM5,
+      sells_m5: s.sellsM5,
+      buys_h1: s.buysH1,
+      sells_h1: s.sellsH1,
+      change_m5: s.changeM5,
+      change_h1: s.changeH1,
+      change_h6: s.changeH6,
+      change_h24: s.changeH24,
+      fdv_usd: s.fdvUsd,
+      market_cap_usd: s.marketCapUsd,
+      snapshot_at: ts,
+      snapshot_source: s.source,
+      last_seen: ts,
+    };
+    if (rug !== undefined) {
+      const risk = riskFromRugcheck(rug);
+      Object.assign(row, { risk_score: risk.score, risk_score_norm: risk.scoreNorm, risk_level: risk.level, risk_flags: risk.flags, lp_locked_pct: risk.lpLockedPct, risk_checked_at: ts });
+    }
+    const { error } = await this.db.from("tokens").upsert(row, { onConflict: "mint", defaultToNull: false });
+    if (error) this.log("error", "falha ao gravar token copiado", { mint, error: error.message });
+    return !error;
+  }
+
+  get copySources() {
+    return [this.fast.dex, this.fast.rug];
+  }
+
   // ---------- RugCheck risk ----------
   async checkRisk() {
     const stale = new Date(Date.now() - 30 * 60_000).toISOString();

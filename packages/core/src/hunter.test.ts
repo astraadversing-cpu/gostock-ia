@@ -170,6 +170,18 @@ test("exit: modo relâmpago for unlocked LP (+10% net or 20 min)", () => {
   assert.equal(evaluateExit(pos({ entryCostUsd: 10, openedAt: iso(21) }), 11.1, token(), now).action, "hold");
 });
 
+test("exit: copy trades follow the trader, keeping only protective exits", () => {
+  // +60% would sell a normal position; a copy holds until the trader sells
+  assert.equal(evaluateExit(pos({ copied: true, entryCostUsd: 10, peakValueUsd: 16.1 }), 16.1, token(), now).action, "hold");
+  // initial stop still applies
+  assert.equal(evaluateExit(pos({ copied: true }), 8.9, token(), now).action, "exit");
+  // wide trailing: peak +100% → leaves below +70%: +75% holds, +65% exits
+  assert.equal(evaluateExit(pos({ copied: true, peakValueUsd: 20 }), 17.5, token(), now).action, "hold");
+  assert.equal(evaluateExit(pos({ copied: true, peakValueUsd: 20 }), 16.5, token(), now).action, "exit");
+  // liquidity pull still exits
+  assert.match((evaluateExit(pos({ copied: true }), 10.5, token({ liquidityUsd: 70_000 }), now) as { reason: string }).reason, /liquidez/);
+});
+
 test("exit: liquidity pull and new critical risk exit immediately", () => {
   assert.match((evaluateExit(pos(), 10.5, token({ liquidityUsd: 70_000 }), now) as { reason: string }).reason, /liquidez/);
   assert.match((evaluateExit(pos(), 10.5, token({ riskLevel: "danger" }), now) as { reason: string }).reason, /crítico/);

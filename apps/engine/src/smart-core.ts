@@ -94,3 +94,91 @@ export function classifyWallet(p: WalletProfile): { status: "candidate" | "watch
   if ((p.winRate ?? 0) >= 0.55 && p.realizedSol > 0) return { status: "watch", reason: "lucro consistente nas operações recentes" };
   return { status: "rejected", reason: "resultado fraco nas operações recentes" };
 }
+
+// ---------------- Copy trading: leaderboard selection ----------------
+
+export interface Leader {
+  wallet: string;
+  name: string | null;
+  realized90: number;
+  realized30: number;
+  winRate: number | null;
+  trades90: number;
+  tradingDays90: number;
+  tradesPerDay: number;
+}
+
+const BAD_TYPES = new Set(["bot", "developer", "pool", "hacker", "spam_dusting", "exchange"]);
+const BAD_TAGS = /bot|arbitrage|developer|pool|hacker|spam|exchange/i;
+/** Above this many trades per active day the wallet is a machine we cannot keep up with. */
+export const MAX_COPY_TRADES_PER_DAY = 150;
+
+function num(v: unknown): number | null {
+  const n = typeof v === "string" ? Number(v) : v;
+  return typeof n === "number" && Number.isFinite(n) ? n : null;
+}
+
+function rec(v: unknown): Record<string, unknown> {
+  return v && typeof v === "object" ? (v as Record<string, unknown>) : {};
+}
+
+/** Reads one Solana Tracker PnL v2 leaderboard entry (shape checked defensively). */
+export function leaderFromEntry(e: unknown): (Omit<Leader, "realized30"> & { flagged: boolean }) | null {
+  const t = rec(e);
+  const wallet = typeof t.wallet === "string" ? t.wallet : null;
+  if (!wallet) return null;
+  const period = rec(t.period);
+  const counts = rec(t.counts);
+  const identity = rec(t.identity);
+  const realized = num(period.realized) ?? num(rec(rec(t.ending).pnl).realized);
+  if (realized == null) return null;
+  const trades = num(counts.trades) ?? (num(counts.buys) ?? 0) + (num(counts.sells) ?? 0);
+  const days = num(period.tradingDays) ?? 0;
+  const tags = Array.isArray(identity.tags) ? identity.tags.map(String) : [];
+  const flagged = BAD_TYPES.has(String(identity.type ?? "")) || tags.some((x) => BAD_TAGS.test(x)) || Boolean(identity.bot);
+  const wr = num(t.winRate) ?? num(rec(period.days).winRate);
+  return {
+    wallet,
+    name: typeof identity.name === "string" ? identity.name : null,
+    realized90: realized,
+    winRate: wr == null ? null : wr > 1 ? wr / 100 : wr,
+    trades90: trades,
+    tradingDays90: days,
+    tradesPerDay: days > 0 ? trades / days : trades,
+    flagged,
+  };
+}
+
+/**
+ * Owner rule (dez/2026): copy the traders with the most profit over the longest window available (90 days)
+ * that are also profitable now ("em alta": positive in the last 30 days). Bots, devs, pools, arbitrage and
+ * machines trading more than MAX_COPY_TRADES_PER_DAY are skipped.
+ */
+export function selectLeaders(top90: unknown[], top30: unknown[], max = 10): Leader[] {
+  const recent = new Map<string, number>();
+  for (const e of top30) {
+    const l = leaderFromEntry(e);
+    if (l) recent.set(l.wallet, l.realized90);
+  }
+  const out: Leader[] = [];
+  for (const e of top90) {
+    const l = leaderFromEntry(e);
+    if (!l || l.flagged || l.realized90 <= 0) continue;
+    if (l.tradesPerDay > MAX_COPY_TRADES_PER_DAY) continue;
+    const r30 = recent.get(l.wallet);
+    if (r30 == null || r30 <= 0) continue;
+    const { flagged: _f, ...leader } = l;
+    out.push({ ...leader, realized30: r30 });
+  }
+  return out.sort((a, b) => b.realized90 - a.realized90).slice(0, max);
+}
+
+/** Share of the wallet's balance of `mint` that this transaction sold (0..1), from pre/post token balances. */
+export function soldFraction(tx: ParsedTx, wallet: string, mint: string): number | null {
+  const sum = (list: { mint: string; owner?: string; uiTokenAmount: { amount: string } }[] | undefined) =>
+    (list ?? []).filter((b) => b.owner === wallet && b.mint === mint).reduce((a, b) => a + BigInt(b.uiTokenAmount.amount), 0n);
+  const pre = sum(tx.meta?.preTokenBalances);
+  const post = sum(tx.meta?.postTokenBalances);
+  if (pre <= 0n || post >= pre) return null;
+  return Number(pre - post) / Number(pre);
+}
