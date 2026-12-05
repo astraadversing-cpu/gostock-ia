@@ -2,12 +2,16 @@
 
 export type SoundCategory = "ui" | "trades" | "profit" | "risk" | "system";
 export type MotionLevel = "full" | "reduced" | "off";
+/** Sound played when a notification (alert) arrives. "classic" = one sound per event type. */
+export type AlertTone = "classic" | "chime" | "coin" | "marimba" | "crystal" | "bubble" | "soft" | "harp";
+export const ALERT_TONES: AlertTone[] = ["classic", "chime", "coin", "marimba", "crystal", "bubble", "soft", "harp"];
 
 export interface UiPrefs {
   sound: {
     enabled: boolean;
     ambient: boolean;
     volume: number; // 0..1
+    tone: AlertTone;
     categories: Record<SoundCategory, boolean>;
   };
   motion: MotionLevel;
@@ -20,6 +24,7 @@ export const DEFAULT_PREFS: UiPrefs = {
     enabled: false, // browsers require an explicit user gesture before audio
     ambient: false,
     volume: 0.6,
+    tone: "classic",
     categories: { ui: true, trades: true, profit: true, risk: true, system: true },
   },
   motion: "full",
@@ -47,6 +52,7 @@ export function normalizePrefs(raw: unknown): UiPrefs {
       enabled: bool(s.enabled, DEFAULT_PREFS.sound.enabled),
       ambient: bool(s.ambient, DEFAULT_PREFS.sound.ambient),
       volume: vol,
+      tone: ALERT_TONES.includes(s.tone as AlertTone) ? (s.tone as AlertTone) : DEFAULT_PREFS.sound.tone,
       categories: {
         ui: bool(cats.ui, dc.ui),
         trades: bool(cats.trades, dc.trades),

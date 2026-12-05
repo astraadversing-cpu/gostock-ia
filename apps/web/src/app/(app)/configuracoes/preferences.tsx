@@ -2,8 +2,8 @@
 
 import { PushSetup } from "./push-setup";
 import { useState } from "react";
-import type { MotionLevel, SoundCategory, SoundCue, UiPrefs } from "@gostock/core";
-import { Bell, LayoutDashboard, Sparkles, Volume2 } from "lucide-react";
+import type { AlertTone, MotionLevel, SoundCategory, SoundCue, UiPrefs } from "@gostock/core";
+import { Bell, Check, LayoutDashboard, Play, Sparkles, Volume2 } from "lucide-react";
 import { useStatus } from "@/components/status-provider";
 import { Panel } from "@/components/ui";
 import { sound } from "@/lib/sound";
@@ -14,6 +14,17 @@ const CATEGORIES: { id: SoundCategory; label: string; hint: string }[] = [
   { id: "profit", label: "Lucro realizado", hint: "Só vendas confirmadas com lucro" },
   { id: "risk", label: "Riscos", hint: "Alertas de risco e falhas" },
   { id: "system", label: "Sistema", hint: "Depósitos, saques, bot ligado e parado" },
+];
+
+const TONES: { id: AlertTone; label: string; hint: string }[] = [
+  { id: "classic", label: "Clássico", hint: "Um som diferente para cada evento" },
+  { id: "chime", label: "Campainha", hint: "Dois toques de sino" },
+  { id: "marimba", label: "Marimba", hint: "Três notas de madeira" },
+  { id: "crystal", label: "Cristal", hint: "Toque de vidro, agudo" },
+  { id: "harp", label: "Harpa", hint: "Escala subindo" },
+  { id: "bubble", label: "Bolha", hint: "Curto, tipo gota" },
+  { id: "coin", label: "Moeda", hint: "Moedinha de videogame" },
+  { id: "soft", label: "Suave", hint: "Grave e discreto" },
 ];
 
 const PREVIEWS: { cue: SoundCue; cat: SoundCategory; label: string }[] = [
@@ -80,7 +91,38 @@ export function Preferences() {
         <Row title="Ambiente" hint="Textura eletrônica grave e discreta enquanto o terminal está aberto">
           <Toggle on={s.ambient} onChange={(v) => setSound({ ambient: v })} label="Som ambiente" />
         </Row>
-        <div className="border-t border-line/60 mt-2 pt-2">
+        <div className="border-t border-line/60 mt-2 pt-3">
+          <p className="text-[13px]">Som das notificações</p>
+          <p className="text-[12px] text-muted mb-2">Toca quando chega um aviso (compra, venda, lucro, depósito…). Toque para ouvir e escolher.</p>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {TONES.map((t) => {
+              const active = s.tone === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  aria-pressed={active}
+                  disabled={!s.enabled}
+                  onClick={async () => {
+                    await setSound({ tone: t.id });
+                    sound?.previewTone(t.id);
+                  }}
+                  className={`text-left rounded-lg border px-3 py-2 transition-colors disabled:opacity-50 ${active ? "border-[#A8F02E]/70 bg-[#A8F02E]/10" : "border-line hover:bg-white/5"}`}
+                >
+                  <span className="flex items-center gap-1.5 text-[13px]">
+                    {active ? <Check size={13} className="text-[#CFFF6B]" /> : <Play size={12} className="text-muted" />}
+                    {t.label}
+                  </span>
+                  <span className="block text-[11px] text-muted leading-tight mt-0.5">{t.hint}</span>
+                </button>
+              );
+            })}
+          </div>
+          <p className="text-[11px] text-muted mt-2">
+            Com o app fechado, o som do aviso na tela bloqueada é escolhido pelo próprio iPhone: Ajustes › Sons e Tato › Alertas Padrão.
+          </p>
+        </div>
+        <div className="border-t border-line/60 mt-3 pt-2">
           {CATEGORIES.map((c) => (
             <Row key={c.id} title={c.label} hint={c.hint}>
               <Toggle on={s.categories[c.id]} onChange={(v) => setSound({ categories: { ...s.categories, [c.id]: v } })} label={c.label} />

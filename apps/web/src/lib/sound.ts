@@ -1,6 +1,6 @@
 "use client";
 
-import type { SoundCategory, SoundCue, UiPrefs } from "@gostock/core";
+import type { AlertTone, SoundCategory, SoundCue, UiPrefs } from "@gostock/core";
 
 // All sounds are synthesized with the Web Audio API: no third-party audio files,
 // nothing plays until the owner turns sound on with a click (browser autoplay rules).
@@ -64,6 +64,57 @@ const CUES: Record<SoundCue, Note[]> = {
   ],
 };
 
+/**
+ * Notification tones the owner can pick (dez/2026: "o som atual de notificações está ruim").
+ * Each one replaces the per-event cue when an alert arrives. Bell-like tones get soft overtones.
+ */
+const TONES: Record<Exclude<AlertTone, "classic">, Note[]> = {
+  // Two-note doorbell
+  chime: [
+    { f: 1046.5, t: 0, d: 0.9, g: 0.16 },
+    { f: 2093, t: 0, d: 0.5, g: 0.04 },
+    { f: 784, t: 0.22, d: 1.1, g: 0.16 },
+    { f: 1568, t: 0.22, d: 0.6, g: 0.04 },
+  ],
+  // Arcade coin
+  coin: [
+    { f: 987.8, t: 0, d: 0.08, type: "square", g: 0.05 },
+    { f: 1318.5, t: 0.08, d: 0.4, type: "square", g: 0.05 },
+  ],
+  // Wooden marimba arpeggio
+  marimba: [
+    { f: 523.25, t: 0, d: 0.25, g: 0.2 },
+    { f: 2093, t: 0, d: 0.05, g: 0.05 },
+    { f: 659.25, t: 0.1, d: 0.25, g: 0.2 },
+    { f: 2637, t: 0.1, d: 0.05, g: 0.05 },
+    { f: 783.99, t: 0.2, d: 0.4, g: 0.2 },
+    { f: 3136, t: 0.2, d: 0.05, g: 0.05 },
+  ],
+  // Glass ping
+  crystal: [
+    { f: 2093, t: 0, d: 1.2, g: 0.1 },
+    { f: 3135.9, t: 0.005, d: 0.8, g: 0.04 },
+    { f: 2637, t: 0.12, d: 1.0, g: 0.08 },
+  ],
+  // Water drop / bubble pop
+  bubble: [
+    { f: 400, to: 1400, t: 0, d: 0.09, g: 0.2 },
+    { f: 600, to: 1800, t: 0.13, d: 0.09, g: 0.16 },
+  ],
+  // Low, warm two-tone
+  soft: [
+    { f: 440, t: 0, d: 0.5, type: "triangle", g: 0.2 },
+    { f: 554.37, t: 0.16, d: 0.7, type: "triangle", g: 0.18 },
+  ],
+  // Rising harp run
+  harp: [
+    { f: 587.33, t: 0, d: 0.6, g: 0.13 },
+    { f: 739.99, t: 0.07, d: 0.6, g: 0.13 },
+    { f: 880, t: 0.14, d: 0.6, g: 0.13 },
+    { f: 1174.66, t: 0.21, d: 0.9, g: 0.13 },
+  ],
+};
+
 /** Gain applied to the cues after the volume slider (peaks 0.1–0.2 → close to full scale). */
 const CUE_BOOST = 5;
 
@@ -123,9 +174,27 @@ class SoundEngine {
   }
 
   play(cue: SoundCue, category: SoundCategory) {
-    if (!this.ctx || !this.master || !this.prefs?.enabled || !this.prefs.categories[category] || !this.unlocked) return;
+    if (!this.prefs?.enabled || !this.prefs.categories[category]) return;
+    this.notes(CUES[cue]);
+  }
+
+  /** Sound for an incoming notification: the owner's chosen tone, or the per-event cue on "classic". */
+  alert(cue: SoundCue, category: SoundCategory) {
+    if (!this.prefs?.enabled || !this.prefs.categories[category]) return;
+    const tone = this.prefs.tone;
+    this.notes(tone && tone !== "classic" ? TONES[tone] : CUES[cue]);
+  }
+
+  /** Preview a tone from the settings screen (ignores the category switches). */
+  previewTone(tone: AlertTone) {
+    if (!this.prefs?.enabled) return;
+    this.notes(tone === "classic" ? CUES.profit_small : TONES[tone]);
+  }
+
+  private notes(list: Note[]) {
+    if (!this.ctx || !this.master || !this.unlocked) return;
     const now = this.ctx.currentTime + 0.01;
-    for (const n of CUES[cue]) {
+    for (const n of list) {
       const osc = this.ctx.createOscillator();
       const g = this.ctx.createGain();
       osc.type = n.type ?? "sine";

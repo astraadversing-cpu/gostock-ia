@@ -13,8 +13,8 @@ self.addEventListener("push", (event) => {
     self.registration.showNotification(d.title || "GoStock.IA", {
       body: d.body || "",
       tag: d.tag,
-      icon: "/icon-192.png",
-      badge: "/favicon-48.png",
+      icon: "/icon-192.png?v=crypto",
+      badge: "/favicon-48.png?v=crypto",
       data: { url: d.url || "/" },
       renotify: true,
     }),
