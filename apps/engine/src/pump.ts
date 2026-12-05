@@ -1,65 +1,47 @@
-// Sala Pump — AI robot for fresh pump.fun memecoins, with its OWN wallet, ledger and positions.
-// Launches arrive live from PumpPortal; DexScreener gives the numbers; RugCheck flags scams; the room's own
-// AI analyst may veto; Jupiter quotes and executes. The main Hunter wallet and books are never touched.
-// The robot starts OFF and only buys while the owner keeps it switched on in the app.
+// Sala Pump v2 — AI robot for memecoins whose POOL is already growing hard, with its OWN wallet, ledger and
+// positions. Owner rule (dez/2026): no brand-new launches; ride an existing strong move, sell at US$ 3 (R$ 15)
+// net and go to the next one; enter only when the study of the recorded history gives a good probability.
+// The study (pump_study_stats) replays 72 h of 1-minute snapshots: for every past moment that looked like the
+// setup, did the price reach +X% before −20% within 90 min? The robot uses the conservative lower bound of that
+// rate, picks the smallest size that makes US$ 3 likely, then asks RugCheck, Jupiter and the AI analyst.
+// The main Hunter wallet and books are never touched.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   PUMP_RULES,
-  bestSnapshots,
-  chunk,
+  classifyPumpSetup,
   effectiveRisk,
   evaluatePumpExit,
-  isPumpMint,
-  isSolanaAddress,
-  pumpFeatures,
-  pumpScore,
-  pumpSize,
+  planPumpEntry,
   pumpProfitTargetUsd,
-  pumpVetoes,
   riskFromRugcheck,
+  type LiveSetup,
   type PumpInfo,
-  type Snapshot,
+  type PumpStudy,
+  type SetupView,
 } from "@gostock/core";
 import type { Analyst } from "./ai.ts";
 import { Source } from "./http.ts";
 import { USDC_MINT, type Jupiter } from "./jupiter.ts";
 import { SOL_MINT, type Executor, type SwapFill } from "./executor.ts";
 import type { WalletService } from "./wallet.ts";
+import { isNotMemecoin } from "./titan.ts";
 
 type Log = (level: "info" | "warn" | "error", msg: string, extra?: Record<string, unknown>) => void;
 
-const FEED_URL = "wss://pumpportal.fun/api/data";
-const DEX = "https://api.dexscreener.com";
 const RUG = "https://api.rugcheck.xyz";
-/** Launches kept in memory; the oldest beyond this are dropped. */
-const MAX_WATCH = 4_000;
-/** Mints refreshed on DexScreener per cycle (30 per call). */
-const PER_CYCLE = 120;
-/** A coin that showed no trading this long after launch is forgotten. */
-const DEAD_AFTER_MIN = 15;
 const MAX_FINALISTS = 2;
 const EMERGENCY_QUOTE_MISSES = 3;
 const MAX_EXIT_FAILURES = 5;
 const DUST_USD = 0.05;
-
-interface Watched {
-  mint: string;
-  symbol: string | null;
-  name: string | null;
-  createdAt: number | null;
-  migratedAt: number | null;
-  seenAt: number;
-  lastChecked: number;
-  /** Showed real trading on the last check: re-checked every cycle. */
-  hot: boolean;
-}
+/** The study is recomputed every 30 min (it replays 72 h of snapshots). */
+const STUDY_EVERY_MS = 30 * 60_000;
+/** Round-trip cost assumed before the real Jupiter quote (then re-checked with the real one). */
+const ROUND_TRIP_GUESS = 0.03;
 
 export class PumpRoom {
-  private readonly watch = new Map<string, Watched>();
-  private ws: WebSocket | null = null;
-  private feed: PumpInfo["feed"] = "off";
-  private launchesSeen = 0;
+  private watching = 0;
+  private setupsNow = 0;
   private analyzed = 0;
   private enteredToday = 0;
   private enteredDay = "";
@@ -69,6 +51,8 @@ export class PumpRoom {
   private blocked: string | null = null;
   private enabled = false;
   private thought: PumpInfo["thought"] = null;
+  private study: PumpStudy | null = null;
+  private studyLoadedAt = 0;
   /** USD-BRL quote set by the engine (for the R$ profit target). */
   usdBrl: number | null = null;
   private ownerId: string | null = null;
@@ -76,7 +60,6 @@ export class PumpRoom {
   private quoteMisses = new Map<string, number>();
   private exitFailures = new Map<string, number>();
   private readonly sources = {
-    dex: new Source("pump_dexscreener", 1_100, 8_000),
     rug: new Source("pump_rugcheck", 2_000, 8_000),
   };
 
@@ -90,7 +73,7 @@ export class PumpRoom {
   ) {}
 
   get sourceList() {
-    return [this.sources.dex, this.sources.rug];
+    return [this.sources.rug];
   }
 
   info(): PumpInfo {
@@ -98,15 +81,15 @@ export class PumpRoom {
     return {
       enabled: this.enabled,
       wallet: { status: w.status, address: w.address, sol: w.sol, usdc: w.usdc, checked_at: w.checked_at, reconciled: w.reconciled, reconcile_note: w.reconcile_note },
-      feed: this.feed,
-      feed_source: "PumpPortal (lançamentos pump.fun ao vivo) · DexScreener",
-      watching: this.watch.size,
-      launches_seen: this.launchesSeen,
+      watching: this.watching,
+      setups_now: this.setupsNow,
       analyzed: this.analyzed,
       entered_today: this.enteredToday,
       open: this.openCount,
       executing: this.executing,
       last_cycle_at: this.lastCycleAt,
+      study_at: this.study?.at ?? null,
+      target_usd: pumpProfitTargetUsd(this.usdBrl),
       blocked: this.blocked,
       ai: this.ai.enabled ? this.ai.model : this.ai.disabledReason,
       thought: this.thought,
@@ -125,97 +108,25 @@ export class PumpRoom {
   }
 
   private think(text: string) {
-    this.thought = { at: new Date().toISOString(), text: text.slice(0, 280) };
+    this.thought = { at: new Date().toISOString(), text: text.slice(0, 300) };
   }
 
-  // ------------------------------------------------------------------ live launch feed
-  startFeed() {
-    if (this.ws) return;
-    this.feed = "connecting";
-    let ws: WebSocket;
-    try {
-      // The free launch/migration streams need no key; PUMPPORTAL_API_KEY is optional.
-      ws = new WebSocket(process.env.PUMPPORTAL_API_KEY ? `${FEED_URL}?api-key=${encodeURIComponent(process.env.PUMPPORTAL_API_KEY)}` : FEED_URL);
-    } catch (e) {
-      this.feed = "off";
-      this.log("warn", "sala pump: feed indisponível", { error: (e as Error).message });
-      setTimeout(() => this.startFeed(), 30_000);
+  // ------------------------------------------------------------------ study
+  /** Replays the recorded history and keeps the hit rates per setup group (also saved for the app). */
+  async refreshStudy(force = false) {
+    if (!force && this.study && Date.now() - this.studyLoadedAt < STUDY_EVERY_MS) return;
+    const { data, error } = await this.db.rpc("pump_study_stats", { p_hours: 72, p_stop: 0.2, p_horizon_min: 90 });
+    if (error || !data) {
+      this.log("warn", "sala pump: estudo indisponível", { error: error?.message });
+      // Keep the last good study for up to 3 h; older than that is not trusted.
+      if (this.study && Date.now() - this.studyLoadedAt > 3 * 3_600_000) this.study = null;
       return;
     }
-    this.ws = ws;
-    let retried = false;
-    const retry = () => {
-      if (retried) return;
-      retried = true;
-      this.ws = null;
-      this.feed = "off";
-      setTimeout(() => this.startFeed(), 15_000);
-    };
-    ws.addEventListener("open", () => {
-      this.feed = "open";
-      ws.send(JSON.stringify({ method: "subscribeNewToken" }));
-      ws.send(JSON.stringify({ method: "subscribeMigration" }));
-      this.log("info", "sala pump: feed de lançamentos conectado");
-    });
-    ws.addEventListener("message", (ev) => {
-      try {
-        this.onFeed(JSON.parse(String(ev.data)) as Record<string, unknown>);
-      } catch {
-        /* non-JSON keepalive or notice */
-      }
-    });
-    ws.addEventListener("close", retry);
-    ws.addEventListener("error", () => {
-      try {
-        ws.close();
-      } catch {
-        /* already closed */
-      }
-      retry();
-    });
-  }
-
-  private onFeed(m: Record<string, unknown>) {
-    const mint = m.mint;
-    if (!isSolanaAddress(mint)) return;
-    const now = Date.now();
-    const cur = this.watch.get(mint);
-    if (m.txType === "create") {
-      this.launchesSeen++;
-      if (cur) return;
-      this.add({ mint, symbol: str(m.symbol), name: str(m.name), createdAt: now, migratedAt: null, seenAt: now, lastChecked: 0, hot: false });
-    } else if (m.txType === "migrate" || "pool" in m) {
-      // Graduated to a real pool: worth an immediate look.
-      if (cur) {
-        cur.migratedAt = now;
-        cur.hot = true;
-      } else this.add({ mint, symbol: null, name: null, createdAt: null, migratedAt: now, seenAt: now, lastChecked: 0, hot: true });
-    }
-  }
-
-  private add(w: Watched) {
-    this.watch.set(w.mint, w);
-    if (this.watch.size > MAX_WATCH) {
-      const oldest = [...this.watch.values()].filter((x) => !x.hot).sort((a, b) => a.seenAt - b.seenAt).slice(0, this.watch.size - MAX_WATCH);
-      for (const o of oldest) this.watch.delete(o.mint);
-    }
-  }
-
-  /** Backup discovery when the feed is down: fresh pump.fun profiles and boosts listed on DexScreener. */
-  async discoverFallback() {
-    if (this.feed === "open") return;
-    const now = Date.now();
-    for (const path of ["token-profiles/latest/v1", "token-boosts/latest/v1"]) {
-      try {
-        const list = (await this.sources.dex.getJson(`${DEX}/${path}`, 1)) as { chainId?: string; tokenAddress?: string }[];
-        for (const t of Array.isArray(list) ? list : []) {
-          if (t.chainId !== "solana" || !isSolanaAddress(t.tokenAddress) || !isPumpMint(t.tokenAddress)) continue;
-          if (!this.watch.has(t.tokenAddress)) this.add({ mint: t.tokenAddress, symbol: null, name: null, createdAt: null, migratedAt: null, seenAt: now, lastChecked: 0, hot: true });
-        }
-      } catch {
-        /* recorded in source stats */
-      }
-    }
+    this.study = data as PumpStudy;
+    this.studyLoadedAt = Date.now();
+    await this.db.from("pump_study").upsert({ id: 1, at: new Date().toISOString(), result: data });
+    const g = (k: string) => this.study?.groups.find((x) => x.group === k);
+    this.log("info", "sala pump: estudo atualizado", { A: g("A")?.n ?? 0, B: g("B")?.n ?? 0 });
   }
 
   // ------------------------------------------------------------------ hunt
@@ -224,74 +135,46 @@ export class PumpRoom {
     this.rollDay();
     const { data: ps } = await this.db.from("pump_settings").select("enabled").limit(1).maybeSingle();
     this.enabled = Boolean(ps?.enabled);
-    this.prune(now);
+    await this.refreshStudy();
+
+    const { data, error } = await this.db.rpc("pump_live_setups");
+    if (error) throw new Error(`pump_live_setups: ${error.message}`);
+    const rows = (Array.isArray(data) ? data : []) as LiveSetup[];
+    this.watching = rows.length;
+    this.lastCycleAt = new Date().toISOString();
+    const views = rows.map((x) => ({ x, v: classifyPumpSetup(x, now) })).filter(({ x }) => !isNotMemecoin(x.mint, x.symbol, x.p, this.wallet.solUsd));
+    this.analyzed += views.length;
+    const setups = views.filter((s) => s.v.group).sort((a, b) => (b.v.poolGrowth ?? 0) - (a.v.poolGrowth ?? 0));
+    this.setupsNow = setups.length;
+
     if (!this.enabled) {
       this.blocked = null;
-      this.think(`Robô desligado. Acompanhando ${this.watch.size} lançamentos da pump.fun sem operar.`);
+      this.think(`Robô desligado. Estudando ${rows.length} moedas monitoradas: ${setups.length} com pool crescendo forte agora.`);
       return;
     }
-
-    // Pick what to refresh: hot coins first, then the ones checked longest ago (newest launches first on ties).
-    const all = [...this.watch.values()];
-    const hot = all.filter((w) => w.hot).sort((a, b) => (b.migratedAt ?? b.seenAt) - (a.migratedAt ?? a.seenAt));
-    const rest = all.filter((w) => !w.hot && (w.createdAt == null || now - w.createdAt >= 2 * 60_000)).sort((a, b) => a.lastChecked - b.lastChecked || b.seenAt - a.seenAt);
-    const pick = [...hot, ...rest].slice(0, PER_CYCLE);
-    if (!pick.length) {
-      this.think(this.feed === "open" ? "Esperando os primeiros lançamentos ficarem com alguns minutos de vida." : "Feed de lançamentos reconectando…");
+    if (!this.study) {
+      this.blocked = "estudo do histórico ainda não carregou";
+      this.think("Sem estudo do histórico, não entro em nada. Tentando de novo em instantes.");
       return;
     }
-    const snaps = new Map<string, Snapshot>();
-    for (const group of chunk(pick.map((w) => w.mint), 30)) {
-      try {
-        for (const [m, s] of bestSnapshots(await this.sources.dex.getJson(`${DEX}/tokens/v1/solana/${group.join(",")}`, 1))) snaps.set(m, s);
-      } catch {
-        /* recorded in source stats */
-      }
-    }
-
-    type Scored = { w: Watched; s: Snapshot; f: ReturnType<typeof pumpFeatures>; score: number; components: Record<string, number> };
-    const ok: Scored[] = [];
-    let best: { sym: string; score: number; why: string } | null = null;
-    for (const w of pick) {
-      w.lastChecked = now;
-      const s = snaps.get(w.mint);
-      if (!s) {
-        w.hot = false;
-        if (now - (w.createdAt ?? w.seenAt) > DEAD_AFTER_MIN * 60_000) this.watch.delete(w.mint);
-        continue;
-      }
-      w.symbol = w.symbol ?? s.symbol;
-      w.name = w.name ?? s.name;
-      const f = pumpFeatures(s, w.createdAt, now);
-      w.hot = (s.volumeM5 ?? 0) >= 1_000 || w.migratedAt != null && now - w.migratedAt < 30 * 60_000;
-      if (!w.hot && (s.volumeH1 ?? 0) < 1_000 && (f.ageMin ?? 0) > DEAD_AFTER_MIN) {
-        this.watch.delete(w.mint);
-        continue;
-      }
-      this.analyzed++;
-      const vetoes = pumpVetoes(f);
-      const sc = pumpScore(f);
-      if (!vetoes.length && sc.score >= PUMP_RULES.minScore) ok.push({ w, s, f, score: sc.score, components: sc.components });
-      else if (!vetoes.length && (!best || sc.score > best.score)) best = { sym: label(w), score: sc.score, why: `nota ${sc.score} abaixo de ${PUMP_RULES.minScore}` };
-    }
-    this.lastCycleAt = new Date().toISOString();
-
     const block = await this.entryBlock();
     this.blocked = block;
     if (block) {
-      this.think(`Entradas em espera: ${block}. ${ok.length} moeda(s) passaram nos filtros neste ciclo.`);
+      this.think(`Entradas em espera: ${block}. ${setups.length} moeda(s) com pool crescendo forte agora.`);
       return;
     }
-    if (!ok.length) {
-      this.think(`Analisei ${snaps.size} lançamentos agora; nenhum com força suficiente.${best ? ` Mais perto: ${best.sym} (${best.why}).` : ""}`);
+    if (!setups.length) {
+      const close = views.filter((s) => (s.v.poolGrowth ?? 0) > 0.05 && (s.v.priceGrowth ?? 0) > 0.05).length;
+      this.think(`Estudei ${rows.length} moedas com pool: nenhuma com pool +15% e preço +10% em 30 min agora${close ? ` (${close} crescendo devagar)` : ""}. Sigo esperando a alta certa.`);
       return;
     }
-
-    ok.sort((a, b) => b.score - a.score);
-    for (const c of ok.slice(0, MAX_FINALISTS)) {
+    let lastReason: string | null = null;
+    for (const s of setups.slice(0, MAX_FINALISTS)) {
       if (await this.entryBlock()) break;
-      await this.consider(c.w, c.s, c.f, c.score, c.components);
+      lastReason = await this.consider(s.x, s.v);
+      if (!lastReason) return;
     }
+    if (lastReason) this.think(lastReason);
   }
 
   private rollDay() {
@@ -299,13 +182,6 @@ export class PumpRoom {
     if (day !== this.enteredDay) {
       this.enteredDay = day;
       this.enteredToday = 0;
-    }
-  }
-
-  private prune(now: number) {
-    for (const [mint, w] of this.watch) {
-      const age = now - (w.createdAt ?? w.seenAt);
-      if (age > PUMP_RULES.maxAgeMin * 60_000) this.watch.delete(mint);
     }
   }
 
@@ -319,7 +195,7 @@ export class PumpRoom {
     if ((l["available:SOL"] ?? 0) < PUMP_RULES.minSolForFees) return `deposite um pouco de SOL para as taxas (mínimo ${PUMP_RULES.minSolForFees} SOL)`;
     const p = await this.portfolio(l);
     if (p.open >= PUMP_RULES.maxOpen) return `${p.open} posições abertas (máximo ${PUMP_RULES.maxOpen})`;
-    if (p.free < PUMP_RULES.minTradeUsd) return (l["available:SOL"] ?? 0) > PUMP_RULES.reserveSol + 0.02 ? "convertendo o SOL depositado em USDC" : "saldo livre abaixo de US$ 2 — deposite na carteira da sala";
+    if (p.free < PUMP_RULES.minTradeUsd) return (l["available:SOL"] ?? 0) > PUMP_RULES.reserveSol + 0.02 ? "convertendo o SOL depositado em USDC" : `saldo livre abaixo de US$ ${PUMP_RULES.minTradeUsd} — deposite na carteira da sala`;
     const startOfDay = p.equity - p.realizedToday;
     if (p.realizedToday < 0 && -p.realizedToday >= PUMP_RULES.dailyLossPct * startOfDay) return `perda do dia passou de ${Math.round(PUMP_RULES.dailyLossPct * 100)}% (volta amanhã)`;
     return null;
@@ -343,62 +219,89 @@ export class PumpRoom {
     };
   }
 
-  private async consider(w: Watched, s: Snapshot, f: ReturnType<typeof pumpFeatures>, score: number, components: Record<string, number>) {
-    const sym = label(w);
+  /** Returns null when it bought; otherwise the plain-words reason it stayed out. */
+  private async consider(x: LiveSetup, v: SetupView): Promise<string | null> {
+    const sym = x.symbol ?? `${x.mint.slice(0, 4)}…`;
+    const group = v.group!;
+    const target = pumpProfitTargetUsd(this.usdBrl);
     const reasons: string[] = [];
     let decision: "entered" | "rejected" | "vetoed" = "vetoed";
-    let size = 0;
     let rt: Awaited<ReturnType<Jupiter["roundTrip"]>> | null = null;
     let aiView: Awaited<ReturnType<Analyst["assess"]>> = null;
-    let risk: ReturnType<typeof riskFromRugcheck> | null = null;
 
     const p = await this.portfolio();
+    if (p.openMints.has(x.mint)) return `${sym}: já estou nela.`;
     const since = new Date(Date.now() - PUMP_RULES.cooldownMin * 60_000).toISOString();
-    const { count: recent } = await this.db.from("pump_positions").select("id", { count: "exact", head: true }).eq("mint", w.mint).gte("opened_at", since);
-    if (p.openMints.has(w.mint)) return;
+    const { count: recent } = await this.db.from("pump_positions").select("id", { count: "exact", head: true }).eq("mint", x.mint).gte("opened_at", since);
     if ((recent ?? 0) > 0) reasons.push("já operada nas últimas 2 h (quarentena)");
 
-    if (!reasons.length) {
+    // 1) Study: smallest size whose conservative chance of reaching the target first is good enough.
+    let plan = reasons.length ? null : planPumpEntry({ study: this.study, group, equityUsd: p.equity, freeUsd: p.free, targetUsd: target, roundTrip: ROUND_TRIP_GUESS });
+    if (plan && !plan.plan) reasons.push(plan.reason);
+
+    // 2) Scam check: the collector's RugCheck if fresh, otherwise a direct one.
+    let risk = x.risk_level;
+    let flags = x.risk_flags;
+    if (!reasons.length && (!risk || risk === "unknown")) {
       try {
-        risk = riskFromRugcheck(await this.sources.rug.getJson(`${RUG}/v1/tokens/${w.mint}/report/summary`, 1));
+        const r = riskFromRugcheck(await this.sources.rug.getJson(`${RUG}/v1/tokens/${x.mint}/report/summary`, 1));
+        risk = r.level;
+        flags = r.flags;
       } catch {
-        risk = null;
+        risk = "unknown";
       }
-      const eff = risk ? effectiveRisk(risk.level === "unknown" ? null : risk.level, risk.flags) : null;
-      if (!risk || risk.level === "unknown") reasons.push("RugCheck sem resposta (sem análise de golpe, sem entrada)");
-      else if (eff?.level === "danger") reasons.push(`RugCheck: risco crítico (${risk.flags.filter((x) => x.level === "danger").map((x) => x.name).slice(0, 2).join(", ")})`);
     }
     if (!reasons.length) {
-      size = pumpSize(p.free, p.equity);
-      if (!size) reasons.push("tamanho abaixo de US$ 2");
+      if (!risk || risk === "unknown") reasons.push("RugCheck sem resposta (sem análise de golpe, sem entrada)");
+      else if (effectiveRisk(risk, flags).level === "danger") reasons.push(`RugCheck: risco crítico (${(flags ?? []).filter((f) => f.level === "danger").map((f) => f.name).slice(0, 2).join(", ")})`);
     }
-    if (!reasons.length) {
+
+    // 3) Real cost at that size, then the study again with the real cost.
+    if (!reasons.length && plan?.plan) {
       try {
-        rt = await this.jupiter.roundTrip(w.mint, size, true);
+        rt = await this.jupiter.roundTrip(x.mint, plan.plan.sizeUsd, true);
         if (rt.cost > PUMP_RULES.maxRoundTrip) reasons.push(`custo de ida e volta ${(rt.cost * 100).toFixed(1)}% (máx. ${PUMP_RULES.maxRoundTrip * 100}%)`);
+        else {
+          const quotedSize = plan.plan.sizeUsd;
+          plan = planPumpEntry({ study: this.study, group, equityUsd: p.equity, freeUsd: p.free, targetUsd: target, roundTrip: rt.cost });
+          if (!plan.plan) reasons.push(plan.reason);
+          else if (Math.abs(plan.plan.sizeUsd - quotedSize) > 0.01) {
+            rt = await this.jupiter.roundTrip(x.mint, plan.plan.sizeUsd, true);
+            if (rt.cost > PUMP_RULES.maxRoundTrip) reasons.push(`custo de ida e volta ${(rt.cost * 100).toFixed(1)}% (máx. ${PUMP_RULES.maxRoundTrip * 100}%)`);
+          }
+        }
       } catch (e) {
         reasons.push(`Jupiter: ${(e as Error).message.slice(0, 100)}`);
       }
     }
-    if (!reasons.length && rt) {
+
+    // 4) AI analyst reads the numbers and the study; a strong "contra" vetoes.
+    const pl = plan?.plan ?? null;
+    if (!reasons.length && pl && rt) {
       aiView = await this.ai.assess({
-        contexto: `Sala Pump: memecoin recém-lançada na pump.fun. Altíssimo risco; a maioria morre em minutos. Saída: stop -22%, vende tudo ao lucrar US$ ${pumpProfitTargetUsd(this.usdBrl).toFixed(2)} (R$ 15) líquidos ou +60%, stop móvel e tempo máximo.`,
-        token: w.symbol ?? s.symbol,
-        nome: w.name ?? s.name,
-        idade_min: round1(f.ageMin),
-        graduada_para_pool: f.graduated,
-        dex: f.dexId,
-        valor_mercado_usd: f.mcapUsd,
-        liquidez_usd: f.liquidityUsd,
-        volume_5m_usd: f.volumeM5,
-        negociacoes_5m: f.trades5m,
-        proporcao_compras_5m: f.buyRatio != null ? round2(f.buyRatio) : null,
-        variacao_5m_pct: f.m5,
-        variacao_1h_pct: f.h1,
-        rugcheck: risk?.level,
-        alertas_rugcheck: risk?.flags.slice(0, 5).map((x) => `${x.name} (${x.level})`),
-        custo_ida_volta: round3(rt.cost),
-        nota: score,
+        contexto: `Sala Pump: memecoin com pool já crescendo forte. Plano: comprar US$ ${pl.sizeUsd.toFixed(2)} e vender tudo ao lucrar US$ ${target.toFixed(2)} (R$ 15) líquidos; stop -20%; no máximo 90 min. ` +
+          "O estudo do histórico de 72 h (snapshots de 1 min) diz com que frequência setups iguais atingiram a alta necessária antes do stop. Seja cético: diga contra se os números parecerem pump artificial, distribuição ou exaustão.",
+        token: x.symbol,
+        nome: x.name,
+        grupo: group === "A" ? "pool +30% e preço +20% em 30 min" : "pool +15% e preço +10% em 30 min",
+        crescimento_pool_30m_pct: pct1(v.poolGrowth),
+        alta_preco_30m_pct: pct1(v.priceGrowth),
+        distancia_da_maxima_30m_pct: pct1(v.fromHigh),
+        proporcao_compras_5m: v.buyRatio != null ? Math.round(v.buyRatio * 100) / 100 : null,
+        pool_usd: x.l,
+        valor_mercado_usd: x.mcap,
+        volume_5m_usd: x.vol_m5,
+        variacao_5m_pct: x.change_m5,
+        variacao_1h_pct: x.change_h1,
+        idade_par_horas: v.ageMin != null ? Math.round(v.ageMin / 6) / 10 : null,
+        rugcheck: risk,
+        custo_ida_volta: Math.round(rt.cost * 1000) / 1000,
+        alta_necessaria_pct: pct1(pl.move),
+        estudo_chance_bater_meta_pct: Math.round(pl.chance.p * 100),
+        estudo_chance_conservadora_pct: Math.round(pl.chance.lower * 100),
+        estudo_chance_stop_antes_pct: Math.round(pl.chance.stopFirst * 100),
+        estudo_amostras: pl.chance.n,
+        estudo_moedas: pl.chance.mints,
       });
       if (aiView && aiView.verdict === "contra" && aiView.confidence >= PUMP_RULES.aiVetoConfidence) {
         decision = "rejected";
@@ -406,30 +309,31 @@ export class PumpRoom {
       } else decision = "entered";
     }
 
+    const studyNote = pl ? `alta necessária +${(pl.move * 100).toFixed(1)}%; estudo: ${Math.round(pl.chance.p * 100)}% bateram antes do stop (conservador ${Math.round(pl.chance.lower * 100)}%, ${pl.chance.mints} moedas)` : null;
     const { data: cand } = await this.db
       .from("pump_candidates")
       .insert({
         user_id: await this.owner(),
-        mint: w.mint,
-        symbol: w.symbol ?? s.symbol,
-        name: w.name ?? s.name,
-        score,
+        mint: x.mint,
+        symbol: x.symbol,
+        name: x.name,
+        score: pl ? Math.round(pl.chance.lower * 100) : null,
         decision,
-        reasons: decision === "entered" ? [`nota ${score}`] : reasons,
-        features: { ...f, components, rugcheck: risk?.level ?? null, round_trip_cost: rt?.cost ?? null },
+        reasons: decision === "entered" ? [studyNote] : reasons,
+        features: { group, pool_growth: v.poolGrowth, price_growth: v.priceGrowth, from_high: v.fromHigh, buy_ratio: v.buyRatio, pool_usd: x.l, mcap: x.mcap, rugcheck: risk, round_trip_cost: rt?.cost ?? null, plan: pl, target_usd: target },
         ai: aiView,
-        size_usd: decision === "entered" ? size : null,
+        size_usd: decision === "entered" && pl ? pl.sizeUsd : null,
       })
       .select("id")
       .single();
 
-    if (decision !== "entered" || !rt) {
-      this.think(`${sym}: nota ${score}, mas ${decision === "rejected" ? "a IA vetou" : "fiquei de fora"} — ${reasons[0] ?? "sem cotação"}.`);
-      return;
+    if (decision !== "entered" || !pl || !rt) {
+      return `${sym} (pool ${pct1(v.poolGrowth)}% em 30 min): ${decision === "rejected" ? "a IA vetou" : "fiquei de fora"} — ${reasons[0] ?? "sem cotação"}.`;
     }
-    const why = `nota ${score}; ${f.graduated ? "já no pool" : "na curva da pump.fun"}, ${round1(f.ageMin)} min de vida; 5m ${fmtPct(f.m5)}; compras ${f.buyRatio != null ? Math.round(f.buyRatio * 100) : "?"}%; valor de mercado US$ ${Math.round((f.mcapUsd ?? 0) / 1000)} mil; custo ida e volta ${(rt.cost * 100).toFixed(1)}%`;
-    this.think(`Entrando em ${sym} com US$ ${size.toFixed(2)}: ${aiView ? aiView.thesis.slice(0, 160) : why}`);
-    await this.buy({ mint: w.mint, symbol: w.symbol ?? s.symbol, name: w.name ?? s.name, size, score, reason: why, aiThesis: aiView?.thesis ?? null, candidateId: (cand?.id as string) ?? null, quotedSellUsd: rt.sellUsd, mcap: f.mcapUsd, liquidity: f.liquidityUsd, graduated: f.graduated });
+    const why = `pool ${fmtPct(v.poolGrowth)} e preço ${fmtPct(v.priceGrowth)} em 30 min; ${studyNote}; custo ida e volta ${(rt.cost * 100).toFixed(1)}%`;
+    this.think(`Entrando em ${sym} com US$ ${pl.sizeUsd.toFixed(2)} para buscar +US$ ${target.toFixed(2)}: ${aiView ? aiView.thesis.slice(0, 140) : why}`);
+    await this.buy({ mint: x.mint, symbol: x.symbol, name: x.name, size: pl.sizeUsd, score: Math.round(pl.chance.lower * 100), reason: why, aiThesis: aiView?.thesis ?? null, candidateId: (cand?.id as string) ?? null, quotedSellUsd: rt.sellUsd, mcap: x.mcap, liquidity: x.l, graduated: true });
+    return null;
   }
 
   // ------------------------------------------------------------------ execution
@@ -525,12 +429,6 @@ export class PumpRoom {
     const { data: positions } = await this.db.from("pump_positions").select("*").eq("status", "open");
     this.openCount = positions?.length ?? 0;
     if (!positions?.length || !this.wallet.ready) return;
-    const snaps = new Map<string, Snapshot>();
-    try {
-      for (const [m, s] of bestSnapshots(await this.sources.dex.getJson(`${DEX}/tokens/v1/solana/${positions.map((p) => p.mint).join(",")}`, 1))) snaps.set(m, s);
-    } catch {
-      /* exits still work from Jupiter quotes alone */
-    }
     const now = Date.now();
     for (const p of positions) {
       const id = p.id as string;
@@ -548,12 +446,10 @@ export class PumpRoom {
         if (misses >= EMERGENCY_QUOTE_MISSES) await this.sell(p, `saída de emergência: sem cotação há ${misses} ciclos`);
         continue;
       }
-      const s = snaps.get(p.mint as string);
-      const sellsDominant = s && (s.sellsM5 ?? 0) > (s.buysM5 ?? 0) ? Number(p.sells_dominant_count) + 1 : 0;
       const peak = Math.max(Number(p.peak_value_usd ?? 0), value);
-      await this.db.from("pump_positions").update({ last_value_usd: value, peak_value_usd: peak, sells_dominant_count: sellsDominant, last_check_at: new Date().toISOString() }).eq("id", id);
+      await this.db.from("pump_positions").update({ last_value_usd: value, peak_value_usd: peak, last_check_at: new Date().toISOString() }).eq("id", id);
       const d = evaluatePumpExit(
-        { costBasisUsd: Number(p.cost_basis_usd), realizedUsd: Number(p.realized_pnl_usd ?? 0), peakValueUsd: peak, openedAt: p.opened_at as string, sellsDominantCount: sellsDominant },
+        { costBasisUsd: Number(p.cost_basis_usd), realizedUsd: Number(p.realized_pnl_usd ?? 0), openedAt: p.opened_at as string },
         value,
         now,
         pumpProfitTargetUsd(this.usdBrl),
@@ -749,13 +645,6 @@ export class PumpRoom {
   }
 }
 
-function str(v: unknown) {
-  return typeof v === "string" && v.length ? v.slice(0, 40) : null;
-}
-
-function label(w: { symbol: string | null; mint: string }) {
-  return w.symbol ?? `${w.mint.slice(0, 4)}…`;
-}
 
 function toAtomic(v: unknown): string {
   if (typeof v === "string") return v.split(".")[0] || "0";
@@ -763,10 +652,10 @@ function toAtomic(v: unknown): string {
   return Number.isFinite(n) ? BigInt(Math.floor(n)).toString() : "0";
 }
 
-const round1 = (v: number | null) => (v == null ? null : Math.round(v * 10) / 10);
-const round2 = (v: number) => Math.round(v * 100) / 100;
-const round3 = (v: number) => Math.round(v * 1000) / 1000;
-const fmtPct = (v: number | null) => (v == null ? "?" : `${v > 0 ? "+" : ""}${v.toFixed(1)}%`);
+/** Fraction → percent with one decimal (0.153 → 15.3). */
+const pct1 = (v: number | null) => (v == null ? null : Math.round(v * 1000) / 10);
+/** Fraction → signed percent text (0.153 → "+15.3%"). */
+const fmtPct = (v: number | null) => (v == null ? "?" : `${v > 0 ? "+" : ""}${(v * 100).toFixed(1)}%`);
 
 function startOfDayBrt() {
   const brt = new Date(Date.now() - 3 * 3_600_000);

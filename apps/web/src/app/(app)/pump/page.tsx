@@ -1,6 +1,6 @@
 import QRCode from "qrcode";
-import { ArrowDownToLine, ArrowUpFromLine, Bot, BrainCircuit, History, Rocket, ShieldAlert, Wallet } from "lucide-react";
-import { PUMP_EXIT, PUMP_RULES } from "@gostock/core";
+import { ArrowDownToLine, ArrowUpFromLine, Bot, BrainCircuit, FlaskConical, History, Rocket, ShieldAlert, Wallet } from "lucide-react";
+import { PUMP_EXIT, PUMP_RULES, type PumpStudy } from "@gostock/core";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { Empty, PageHeader, Panel, fmtDateTime } from "@/components/ui";
 import { createSupabaseServer } from "@/lib/supabase/server";
@@ -26,7 +26,7 @@ const WD_STATUS: Record<string, string> = { reserved: "reservado", submitted: "e
 export default async function PumpPage() {
   const supabase = await createSupabaseServer();
   const now = Date.now();
-  const [{ data: ps }, { data: wallets }, { data: open }, { data: closed }, { data: cands }, { data: withdrawals }, { data: deposits }, { data: settings }] = await Promise.all([
+  const [{ data: ps }, { data: wallets }, { data: open }, { data: closed }, { data: cands }, { data: withdrawals }, { data: deposits }, { data: settings }, { data: studyRow }] = await Promise.all([
     supabase.from("pump_settings").select("enabled").maybeSingle(),
     supabase.from("wallets").select("kind,address,active_from,revoked_at,created_at").in("kind", ["pump", "withdrawal"]).is("revoked_at", null),
     supabase.from("pump_positions").select("id,mint,symbol,name,status,cost_usd,cost_basis_usd,last_value_usd,peak_value_usd,score,entry_reason,opened_at,graduated").in("status", ["open", "closing", "exit_stuck"]).order("opened_at", { ascending: false }),
@@ -35,7 +35,16 @@ export default async function PumpPage() {
     supabase.from("pump_withdrawals").select("id,asset,amount,status,error,requested_at").order("requested_at", { ascending: false }).limit(5),
     supabase.from("pump_deposits").select("id,asset,amount,detected_at").order("detected_at", { ascending: false }).limit(5),
     supabase.from("settings").select("real_trading_unlocked").maybeSingle(),
+    supabase.from("pump_study").select("at,result").maybeSingle(),
   ]);
+  const study = (studyRow?.result ?? null) as PumpStudy | null;
+  const grp = (k: string) => study?.groups.find((g) => g.group === k) ?? null;
+  const at = (g: ReturnType<typeof grp>, r: number) => (g ? g.hit[g.r.findIndex((x) => Math.abs(Number(x) - r) < 1e-6)] : undefined);
+  const STUDY_ROWS: [string, string][] = [
+    ["A", "Pool +30% e preço +20% em 30 min"],
+    ["B", "Pool +15% e preço +10% em 30 min"],
+    ["Z", "Resto do mercado (comparação)"],
+  ];
 
   const pumpWallet = wallets?.find((w) => w.kind === "pump");
   const dest = wallets?.filter((w) => w.kind === "withdrawal").sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0] ?? null;
@@ -49,7 +58,7 @@ export default async function PumpPage() {
   return (
     <>
       <AutoRefresh everyMs={10_000} />
-      <PageHeader title="Sala Pump" subtitle="Robô de IA para memecoins recém-lançadas na pump.fun · carteira e saldo separados da conta principal" />
+      <PageHeader title="Sala Pump" subtitle="Robô de IA que entra só em memecoins com pool crescendo forte, quando o estudo do histórico dá boa chance de lucrar R$ 15 · carteira separada" />
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <section className="panel p-5 lg:col-span-2 relative overflow-hidden">
@@ -113,7 +122,7 @@ export default async function PumpPage() {
               <CopyAddress address={pumpWallet.address} />
               <p className="text-[12px] text-muted">
                 Rede <b>Solana</b>. Envie SOL e/ou USDC. Com o robô ligado, o SOL acima de {PUMP_RULES.reserveSol} SOL vira USDC sozinho (o resto fica para taxas). Este endereço é só da Sala Pump: não
-                mexe no saldo da tela inicial.
+                mexe no saldo da tela inicial. Para a meta de R$ 15 ter boa chance, o estudo pede cerca de US$ 100 (≈ R$ 550) ou mais na sala.
               </p>
               {deposits && deposits.length > 0 && (
                 <ul className="text-[12px] space-y-1 border-t border-line pt-2">
@@ -135,7 +144,7 @@ export default async function PumpPage() {
 
         <Panel title="O que a IA analisou" icon={BrainCircuit} className="lg:col-span-2">
           {!cands?.length ? (
-            <p className="text-[13px] text-muted">Nada ainda. Com o robô ligado, cada moeda que passa nos filtros aparece aqui com a decisão e o motivo.</p>
+            <p className="text-[13px] text-muted">Nada ainda. Com o robô ligado, cada moeda com pool crescendo forte aparece aqui com a chance calculada, a decisão e o motivo.</p>
           ) : (
             <ul className="divide-y divide-line/70">
               {cands.map((c) => {
@@ -147,7 +156,7 @@ export default async function PumpPage() {
                     <div className="flex items-center gap-2">
                       <span className={`chip !h-5 !text-[10px] ${d.cls}`}>{d.label}</span>
                       <span className="text-[13px] font-medium">{c.symbol ?? c.mint.slice(0, 6)}</span>
-                      <span className="text-[12px] text-muted">nota {Math.round(n(c.score))}</span>
+                      {c.score != null && <span className="text-[12px] text-muted">chance {Math.round(n(c.score))}%</span>}
                       {c.size_usd != null && <span className="text-[12px] font-mono">{usd(n(c.size_usd))}</span>}
                       <span className="ml-auto text-[11px] text-muted">{fmtDateTime(c.created_at)}</span>
                     </div>
@@ -161,13 +170,62 @@ export default async function PumpPage() {
 
         <Panel title="Regras fixas do robô" icon={ShieldAlert}>
           <ul className="text-[12px] space-y-1.5 text-muted">
-            <li>Só moedas da pump.fun com {PUMP_RULES.minAgeMin} min a {PUMP_RULES.maxAgeMin / 60} h de vida e valor de mercado entre US$ {PUMP_RULES.minMcapUsd / 1000} mil e US$ {PUMP_RULES.maxMcapUsd / 1_000_000} mi.</li>
-            <li>Precisa de compradores dominando (≥ {PUMP_RULES.minBuyRatio * 100}%), volume real e alta de 5 min sem vela vertical.</li>
+            <li>Nada de moeda recém-lançada: só pares com {PUMP_RULES.minPairAgeMin} min ou mais e pool de US$ {PUMP_RULES.minPoolUsd / 1000} mil ou mais.</li>
+            <li>Entra só com pool +{PUMP_RULES.groupB.pool * 100}% e preço +{PUMP_RULES.groupB.price * 100}% em 30 min (ou mais), perto da máxima e com mais compradores que vendedores.</li>
+            <li>Calcula a alta necessária para lucrar R$ {PUMP_EXIT.profitTargetBrl} com taxas e custo, e só entra se o estudo der chance conservadora de {PUMP_RULES.minProbLower * 100}% ou mais e resultado esperado positivo.</li>
+            <li>Tamanho: o menor entre {PUMP_RULES.sizeFractions.map((f) => `${f * 100}%`).join(", ")} do saldo que atinja a chance (US$ {PUMP_RULES.minTradeUsd}–{PUMP_RULES.maxTradeUsd}), máximo {PUMP_RULES.maxOpen} posições.</li>
             <li>RugCheck sem risco crítico, custo de ida e volta até {PUMP_RULES.maxRoundTrip * 100}% e a IA não pode vetar.</li>
-            <li>Até {PUMP_RULES.positionPct * 100}% do saldo por compra (US$ {PUMP_RULES.minTradeUsd}–{PUMP_RULES.maxTradeUsd}), máximo {PUMP_RULES.maxOpen} posições.</li>
-            <li>Saída: vende tudo ao lucrar R$ {PUMP_EXIT.profitTargetBrl} líquidos (≈ US$ {PUMP_EXIT.profitTargetUsdFallback}) ou +{PUMP_EXIT.takeProfit * 100}%, stop {PUMP_EXIT.stopLoss * 100}%, stop móvel após +{PUMP_EXIT.trailArm * 100}%, {PUMP_EXIT.timeStopMin} min sem decolar, máximo {PUMP_EXIT.maxHoldMin} min.</li>
+            <li>Saída: vende tudo ao lucrar R$ {PUMP_EXIT.profitTargetBrl} líquidos e parte para outra; stop {PUMP_EXIT.stopLoss * 100}%; no máximo {PUMP_EXIT.maxHoldMin} min (igual ao estudo).</li>
             <li>Pausa no dia se perder {PUMP_RULES.dailyLossPct * 100}% e não recompra a mesma moeda por {PUMP_RULES.cooldownMin / 60} h.</li>
           </ul>
+        </Panel>
+
+        <Panel title="Estudo do histórico" icon={FlaskConical} className="lg:col-span-3">
+          {!study ? (
+            <p className="text-[13px] text-muted">O motor calcula o estudo alguns segundos depois de iniciar e refaz a cada 30 min.</p>
+          ) : (
+            <>
+              <p className="text-[12px] text-muted mb-3">
+                {fmtDateTime(study.at)} · últimas {study.hours} h de preços por minuto. Em quantos casos parecidos o preço subiu X% antes de cair {Math.round(study.stop * 100)}%, em até {study.horizon_min} min. Casos
+                da mesma moeda se parecem, então o robô decide pela chance conservadora (contando moedas, não leituras).
+              </p>
+              <div className="overflow-x-auto">
+                <table className="w-full text-[12px] font-mono">
+                  <thead>
+                    <tr className="text-muted text-left">
+                      <th className="font-normal pr-3 py-1">Situação</th>
+                      <th className="font-normal px-2">casos · moedas</th>
+                      <th className="font-normal px-2">+5%</th>
+                      <th className="font-normal px-2">+10%</th>
+                      <th className="font-normal px-2">+15%</th>
+                      <th className="font-normal px-2">+20%</th>
+                      <th className="font-normal px-2">+30%</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {STUDY_ROWS.map(([k, label]) => {
+                      const g = grp(k);
+                      return (
+                        <tr key={k} className={`border-t border-line/60 ${k === "Z" ? "text-muted" : ""}`}>
+                          <td className="pr-3 py-1.5 font-sans">{label}</td>
+                          <td className="px-2">{g ? `${g.n} · ${g.mints}` : "—"}</td>
+                          {[0.05, 0.1, 0.15, 0.2, 0.3].map((r) => {
+                            const v = at(g, r);
+                            return (
+                              <td key={r} className={`px-2 ${k !== "Z" && v != null && v >= 0.6 ? "text-[#1fd17a]" : ""}`}>
+                                {v != null ? `${Math.round(Number(v) * 100)}%` : "—"}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <p className="text-[11px] text-muted mt-2">Probabilidade não é certeza: o estudo mostra o que costuma acontecer, e cada operação ainda pode bater o stop.</p>
+            </>
+          )}
         </Panel>
 
         <Panel title={`Encerradas · ${closedRows.length ? `${wins}/${closedRows.length} com lucro · ${usd(pnl)}` : "nenhuma"}`} icon={History} className="lg:col-span-2">

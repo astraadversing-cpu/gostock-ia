@@ -34,8 +34,10 @@ export function PumpHero() {
           ? "WARNING"
           : info.open > 0
             ? "HOLDING"
-            : "SCANNING";
-  const state = !online ? "MOTOR OFFLINE" : !info ? "SALA NÃO INSTALADA" : info.executing > 0 ? "EXECUTANDO ORDEM" : !info.enabled ? "ROBÔ DESLIGADO" : info.blocked ? "EM ESPERA" : info.open > 0 ? "PROTEGENDO POSIÇÕES" : "CAÇANDO LANÇAMENTOS";
+            : info.setups_now > 0
+              ? "ANALYZING"
+              : "SCANNING";
+  const state = !online ? "MOTOR OFFLINE" : !info ? "SALA NÃO INSTALADA" : info.executing > 0 ? "EXECUTANDO ORDEM" : !info.enabled ? "ROBÔ DESLIGADO" : info.blocked ? "EM ESPERA" : info.open > 0 ? "PROTEGENDO POSIÇÕES" : "ESTUDANDO O MERCADO";
 
   const tiles: [string, string, string?, string?][] = p
     ? [
@@ -98,9 +100,9 @@ export function PumpEngineStats() {
     : [
         ["Robô", i.enabled ? "ligado" : "desligado"],
         ["Novas entradas", !i.enabled ? "bloqueadas (robô desligado)" : i.blocked ? `em espera: ${i.blocked}` : "liberadas"],
-        ["Feed pump.fun", i.feed === "open" ? `ao vivo · ${i.launches_seen} lançamentos vistos` : i.feed === "connecting" ? "conectando…" : "reconectando (usando DexScreener)"],
-        ["Acompanhando", `${i.watching} moedas`],
-        ["Análises", `${i.analyzed} · último ciclo ${timeAgo(i.last_cycle_at, now)}`],
+        ["Moedas estudadas agora", `${i.watching} com pool · ${i.setups_now} com pool crescendo forte`],
+        ["Estudo do histórico", i.study_at ? `atualizado ${timeAgo(i.study_at, now)} (72 h)` : "carregando…"],
+        ["Meta por operação", `+US$ ${i.target_usd.toFixed(2)} (R$ 15) líquidos`],
         ["Entradas hoje", String(i.entered_today)],
         ["Posições abertas", `${i.open} de 3`],
         ["IA (OpenAI)", i.ai ?? "—"],

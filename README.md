@@ -57,9 +57,10 @@ O verificador do Supabase aponta `owner_exists`, `login_guard` e `record_auth_ev
 - Dinheiro real exige frase de confirmação + 2FA. Modo Assistido: cada compra espera aprovação (90 s). Limite fixo de US$ 10 por operação nesta fase.
 - Saques: só para o destino cadastrado, com carência de 24 h e código 2FA a cada saque.
 
-## Sala Pump (memecoins da pump.fun)
+## Sala Pump (memecoins com pool crescendo)
 
-- Substitui a antiga sala de opções binárias (Deriv foi desconectada: robô desligado, endereço revogado, funções bloqueadas, código removido do motor e do app).
-- Carteira **própria** (`wallets.kind = 'pump'`, criada pelo motor no primeiro início com a mesma `WALLET_MASTER_KEY`), razão próprio (`pump_ledger_entries`), depósitos, saques, posições e ordens em tabelas `pump_*`. Nada mistura com a carteira principal.
-- Lançamentos ao vivo pelo WebSocket gratuito da PumpPortal (`PUMPPORTAL_API_KEY` opcional); números pela DexScreener; RugCheck; IA com orçamento próprio; execução pela Jupiter.
+- Substitui a antiga sala de opções binárias (Deriv desconectada: robô desligado, endereço revogado, funções bloqueadas, código removido do motor e do app).
+- Carteira **própria** (`wallets.kind = 'pump'`, criada pelo motor com a mesma `WALLET_MASTER_KEY`), razão próprio (`pump_ledger_entries`), depósitos, saques, posições e ordens em tabelas `pump_*`. Nada mistura com a carteira principal.
+- Não entra em lançamentos novos: usa o universo monitorado pelo coletor (pares com pool) e só opera quando o pool e o preço sobem forte em 30 min.
+- Estudo: `pump_study_stats()` refaz 72 h de snapshots de 1 min e mede quantas vezes setups iguais subiram X% antes de cair 20% em 90 min. O robô usa o limite inferior (Wilson, por moeda) dessa taxa, escolhe o menor tamanho que deixa a meta de R$ 15 provável e só então consulta RugCheck, Jupiter e a IA.
 - Regras fixas em `packages/core/src/pump.ts` (testadas em `pump.test.ts`). O robô nasce desligado e só liga com dinheiro real desbloqueado.

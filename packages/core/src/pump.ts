@@ -1,184 +1,243 @@
-// Sala Pump — pure rules for trading fresh pump.fun memecoins (shared by engine and web, unit-tested).
-// These coins are extremely risky: most die within minutes. The rules below only decide *when* to try a
-// small, fixed share of the room's own balance and how fast to leave. They never touch the main wallet.
+// Sala Pump v2 — pure rules (shared by engine and web, unit-tested).
+// Owner rule (dez/2026): no brand-new launches. Only memecoins whose POOL is already growing hard, entered only
+// when the study of the recorded history says the move is likely to pay US$ 3 (R$ 15) before the stop.
+// "Likely" is measured, never assumed: hit rates come from 1-minute snapshots of the last 72 h, and the robot
+// uses the conservative lower bound of that rate. Nothing here can make a trade certain.
 
-import type { Snapshot } from "./market.ts";
-
-/** Fixed rules (owner wants them fixed and automatic, no knobs to babysit). */
+/** Fixed rules (the owner wants them fixed and automatic). */
 export const PUMP_RULES = {
-  /** Coins younger than this are skipped: the first minutes are snipers and instant rugs. */
-  minAgeMin: 3,
-  /** Older than this is no longer a fresh launch. */
-  maxAgeMin: 360,
-  minMcapUsd: 12_000,
-  maxMcapUsd: 2_500_000,
-  /** After graduating to a real pool (PumpSwap/Raydium), minimum pool liquidity. */
-  minLiquidityGraduatedUsd: 8_000,
-  minVolumeM5Usd: 4_000,
-  minTrades5m: 40,
-  minBuyRatio: 0.55,
-  /** 5-minute move window: rising, but not a vertical candle we'd be buying the top of. */
-  minChangeM5: 3,
-  maxChangeM5: 120,
-  /** Already up this much in 1h = late. */
-  maxChangeH1: 1_500,
-  /** Score needed to ask for a quote / the AI. */
-  minScore: 62,
-  /** Real round trip (buy then sell back) above this is vetoed. */
-  maxRoundTrip: 0.08,
-  /** AI "contra" at or above this confidence blocks the entry. */
-  aiVetoConfidence: 0.7,
-  /** Size: share of the room's free capital per trade, with floor and cap. */
-  positionPct: 0.2,
-  minTradeUsd: 2,
-  maxTradeUsd: 50,
+  /** Pool (liquidity) of at least this, now. */
+  minPoolUsd: 30_000,
+  /** Pair at least this old: never a fresh launch. */
+  minPairAgeMin: 60,
+  /** Setup A: pool +30% and price +20% in 30 min. Setup B: pool +15% and price +10% in 30 min. */
+  groupA: { pool: 0.3, price: 0.2 },
+  groupB: { pool: 0.15, price: 0.1 },
+  /** Price more than this above 30 min ago = parabolic, skipped. */
+  maxPriceRun30: 3,
+  /** Still riding the move: no more than 8% below the 30-min high. */
+  nearHigh: 0.92,
+  /** Entry needs the conservative (lower-bound) chance of reaching the target first at or above this. */
+  minProbLower: 0.55,
+  /** Study must have at least this many samples and distinct coins in the group. */
+  minStudyN: 100,
+  minStudyMints: 20,
+  /** Sizes tried, smallest first: share of the room's equity. A bigger size needs a smaller move for US$ 3. */
+  sizeFractions: [0.2, 0.3, 0.4],
+  minTradeUsd: 5,
+  maxTradeUsd: 60,
   maxOpen: 3,
-  /** New entries pause for the day after losing this share of the day's starting equity. */
+  /** Real round trip (buy then sell back) above this is vetoed. */
+  maxRoundTrip: 0.06,
+  /** Network fee estimate per swap, used in the plan. */
+  feeUsd: 0.05,
+  aiVetoConfidence: 0.7,
   dailyLossPct: 0.35,
-  /** SOL kept for network fees; the rest of any SOL deposit becomes USDC capital. */
   reserveSol: 0.03,
   minSolForFees: 0.012,
-  /** Same coin is not bought again for this long after leaving it. */
   cooldownMin: 120,
 } as const;
 
-/** Exit rules (owner rule: at the profit target sell everything and move on). */
+/** Exits match the study: target first, stop −20%, 90 minutes. */
 export const PUMP_EXIT = {
-  /** Owner rule (dez/2026): net profit of at least R$ 15 → sell everything and go to the next coin. */
+  /** Owner rule: net profit of R$ 15 → sell everything and go to the next coin. */
   profitTargetBrl: 15,
-  /** Same target in dollars when the USD-BRL quote is unavailable. */
   profitTargetUsdFallback: 3,
-  /** Estimated network fee of the sell, discounted before comparing with the target. */
   sellFeeUsd: 0.05,
-  stopLoss: -0.22,
-  takeProfit: 0.6,
-  /** Trailing: once up this much, leaving if it gives back `trailGiveBack` of the peak value. */
-  trailArm: 0.3,
-  trailGiveBack: 0.2,
-  /** Time stop: if it never reached +`timeStopMinPeak` within this many minutes, out. */
-  timeStopMin: 20,
-  timeStopMinPeak: 0.15,
-  maxHoldMin: 120,
-  /** Sellers dominating this many checks in a row while under water. */
-  sellsDominantChecks: 3,
+  stopLoss: -0.2,
+  maxHoldMin: 90,
 } as const;
 
-export interface PumpFeatures {
-  ageMin: number | null;
-  mcapUsd: number | null;
-  liquidityUsd: number | null;
-  volumeM5: number | null;
-  trades5m: number;
+// ------------------------------------------------------------------ live setup
+/** One monitored token as returned by pump_live_setups(). */
+export interface LiveSetup {
+  mint: string;
+  symbol: string | null;
+  name: string | null;
+  dex_id: string | null;
+  pair_created_at: string | null;
+  p: number | null;
+  l: number | null;
+  bu: number | null;
+  se: number | null;
+  vol_m5: number | null;
+  change_m5: number | null;
+  change_h1: number | null;
+  mcap: number | null;
+  risk_level: "ok" | "warn" | "danger" | "unknown" | null;
+  risk_flags: { name: string; level: string }[] | null;
+  p30: number | null;
+  l30: number | null;
+  hi30: number | null;
+}
+
+export type PumpGroup = "A" | "B";
+
+export interface SetupView {
+  group: PumpGroup | null;
+  poolGrowth: number | null;
+  priceGrowth: number | null;
+  fromHigh: number | null;
   buyRatio: number | null;
-  m5: number | null;
-  h1: number | null;
-  graduated: boolean;
-  dexId: string | null;
+  ageMin: number | null;
+  /** Why it is not a setup (empty when group is set). */
+  reasons: string[];
 }
 
-/** pump.fun mints end in "pump" (vanity suffix the launchpad grinds). */
-export function isPumpMint(mint: string): boolean {
-  return /pump$/.test(mint);
-}
-
-export function pumpFeatures(s: Snapshot, createdAtMs: number | null, now: number): PumpFeatures {
-  const created = createdAtMs ?? (s.pairCreatedAt ? Date.parse(s.pairCreatedAt) : null);
-  const buys = s.buysM5 ?? 0;
-  const sells = s.sellsM5 ?? 0;
-  const trades = buys + sells;
-  const dex = s.dexId ?? null;
-  return {
-    ageMin: created != null && Number.isFinite(created) ? Math.max(0, (now - created) / 60_000) : null,
-    mcapUsd: s.marketCapUsd ?? s.fdvUsd ?? null,
-    liquidityUsd: s.liquidityUsd,
-    volumeM5: s.volumeM5,
-    trades5m: trades,
-    buyRatio: trades > 0 ? buys / trades : null,
-    m5: s.changeM5,
-    h1: s.changeH1,
-    graduated: dex != null && dex !== "pumpfun",
-    dexId: dex,
+export function classifyPumpSetup(x: LiveSetup, now: number, r = PUMP_RULES): SetupView {
+  const n = (v: unknown) => (v == null || !Number.isFinite(Number(v)) ? null : Number(v));
+  const p = n(x.p), l = n(x.l), p30 = n(x.p30), l30 = n(x.l30), hi = n(x.hi30);
+  const bu = n(x.bu) ?? 0, se = n(x.se) ?? 0;
+  const created = x.pair_created_at ? Date.parse(x.pair_created_at) : NaN;
+  const v: SetupView = {
+    group: null,
+    poolGrowth: l != null && l30 ? l / l30 - 1 : null,
+    priceGrowth: p != null && p30 ? p / p30 - 1 : null,
+    fromHigh: p != null && hi ? p / hi - 1 : null,
+    buyRatio: bu + se > 0 ? bu / (bu + se) : null,
+    ageMin: Number.isFinite(created) ? (now - created) / 60_000 : null,
+    reasons: [],
   };
+  if (v.poolGrowth == null || v.priceGrowth == null) v.reasons.push("sem 30 min de histórico");
+  if ((l ?? 0) < r.minPoolUsd) v.reasons.push(`pool abaixo de US$ ${r.minPoolUsd / 1000} mil`);
+  if (v.ageMin != null && v.ageMin < r.minPairAgeMin) v.reasons.push("moeda nova demais");
+  if (v.fromHigh != null && v.fromHigh < r.nearHigh - 1) v.reasons.push("caiu da máxima de 30 min");
+  if (bu < se) v.reasons.push("vendedores dominando");
+  if (v.priceGrowth != null && v.priceGrowth > r.maxPriceRun30) v.reasons.push("alta vertical demais");
+  if (v.reasons.length) return v;
+  if (v.poolGrowth! >= r.groupA.pool && v.priceGrowth! >= r.groupA.price) v.group = "A";
+  else if (v.poolGrowth! >= r.groupB.pool && v.priceGrowth! >= r.groupB.price) v.group = "B";
+  else v.reasons.push("pool e preço sem crescimento forte em 30 min");
+  return v;
 }
 
-/** Hard filters. Empty list = the coin may be scored. */
-export function pumpVetoes(f: PumpFeatures, r = PUMP_RULES): string[] {
-  const out: string[] = [];
-  if (f.ageMin == null) out.push("idade desconhecida");
-  else if (f.ageMin < r.minAgeMin) out.push(`lançada há menos de ${r.minAgeMin} min`);
-  else if (f.ageMin > r.maxAgeMin) out.push("lançamento antigo");
-  if (f.mcapUsd == null || f.mcapUsd < r.minMcapUsd) out.push(`valor de mercado abaixo de US$ ${(r.minMcapUsd / 1000).toFixed(0)} mil`);
-  else if (f.mcapUsd > r.maxMcapUsd) out.push("valor de mercado alto demais para a sala");
-  if (f.graduated && (f.liquidityUsd ?? 0) < r.minLiquidityGraduatedUsd) out.push("liquidez baixa no pool");
-  if ((f.volumeM5 ?? 0) < r.minVolumeM5Usd) out.push("volume de 5 min fraco");
-  if (f.trades5m < r.minTrades5m) out.push("poucas negociações em 5 min");
-  if (f.buyRatio == null || f.buyRatio < r.minBuyRatio) out.push("vendedores dominando");
-  if (f.m5 == null || f.m5 < r.minChangeM5) out.push("sem impulso em 5 min");
-  else if (f.m5 > r.maxChangeM5) out.push("vela vertical (topo provável)");
-  if (f.h1 != null && f.h1 > r.maxChangeH1) out.push("já subiu demais na hora");
-  return out;
+// ------------------------------------------------------------------ study
+export interface StudyGroup {
+  group: string;
+  n: number;
+  mints: number;
+  r: number[];
+  hit: number[];
+  stop_first: number[];
 }
 
-export interface PumpScore {
-  score: number;
-  components: Record<string, number>;
+export interface PumpStudy {
+  at: string;
+  hours: number;
+  stop: number;
+  horizon_min: number;
+  groups: StudyGroup[];
 }
 
-/** 0–100. Rewards a steady push with real buyers and volume, not a single spike. */
-export function pumpScore(f: PumpFeatures): PumpScore {
-  const clamp = (v: number, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, v));
-  const m5 = f.m5 ?? 0;
-  // Momentum peaks around +15–40% in 5 min; beyond that it's increasingly a chase.
-  const momentum = m5 <= 0 ? 0 : m5 <= 30 ? clamp(m5 / 30) * 25 : clamp(1 - (m5 - 30) / 120) * 25;
-  const pressure = clamp(((f.buyRatio ?? 0) - 0.5) / 0.25) * 25;
-  const turnover = f.mcapUsd ? clamp((f.volumeM5 ?? 0) / f.mcapUsd / 0.25) * 20 : 0;
-  const activity = clamp((f.trades5m - 40) / 260) * 15;
-  const stage = f.graduated ? 10 : (f.mcapUsd ?? 0) >= 35_000 ? 7 : 3;
-  const late = f.h1 != null && f.h1 > 400 ? -8 : 0;
-  const components = { momentum, pressure, turnover, activity, stage, late };
-  const score = Math.round(Math.max(0, Math.min(100, momentum + pressure + turnover + activity + stage + late + 5)));
-  return { score, components };
+/** One-sided 95% Wilson lower bound. `n` should be the number of distinct coins (samples of one coin are correlated). */
+export function wilsonLower(p: number, n: number, z = 1.645): number {
+  if (n <= 0) return 0;
+  const z2 = z * z;
+  const centre = p + z2 / (2 * n);
+  const margin = z * Math.sqrt((p * (1 - p)) / n + z2 / (4 * n * n));
+  return Math.max(0, (centre - margin) / (1 + z2 / n));
 }
 
-/** USD size of a new entry from the room's free capital. 0 = too small to trade. */
-export function pumpSize(freeUsd: number, equityUsd: number, r = PUMP_RULES): number {
-  const size = Math.min(equityUsd * r.positionPct, freeUsd, r.maxTradeUsd);
-  if (size < r.minTradeUsd) return 0;
-  return Math.floor(size * 100) / 100;
+function interp(xs: number[], ys: number[], x: number): number | null {
+  if (!xs.length || xs.length !== ys.length) return null;
+  if (x <= xs[0]!) return ys[0]!;
+  if (x > xs[xs.length - 1]!) return null;
+  for (let i = 1; i < xs.length; i++) {
+    if (x <= xs[i]!) {
+      const t = (x - xs[i - 1]!) / (xs[i]! - xs[i - 1]!);
+      return ys[i - 1]! + t * (ys[i]! - ys[i - 1]!);
+    }
+  }
+  return null;
+}
+
+export interface HitChance {
+  /** Share of past setups that reached the move before the stop, within the horizon. */
+  p: number;
+  /** Conservative estimate used for decisions. */
+  lower: number;
+  /** Share that hit the stop first. */
+  stopFirst: number;
+  n: number;
+  mints: number;
+}
+
+/** Chance (from the study) that a setup of this group moves +`move` before −stop. Null = outside the study. */
+export function hitChance(study: PumpStudy | null, group: string, move: number): HitChance | null {
+  const g = study?.groups.find((x) => x.group === group);
+  if (!g) return null;
+  const p = interp(g.r.map(Number), g.hit.map(Number), move);
+  const s = interp(g.r.map(Number), g.stop_first.map(Number), move);
+  if (p == null || s == null) return null;
+  return { p, lower: wilsonLower(p, g.mints), stopFirst: s, n: g.n, mints: g.mints };
+}
+
+/** Price move needed for `targetUsd` net at `sizeUsd`, after both network fees and the round-trip cost. */
+export function requiredMove(targetUsd: number, sizeUsd: number, roundTrip: number, r = PUMP_RULES): number {
+  return (targetUsd + 2 * r.feeUsd) / sizeUsd + roundTrip;
+}
+
+export interface EntryPlan {
+  sizeUsd: number;
+  move: number;
+  chance: HitChance;
+  /** Expected result in US$ with the conservative chance. */
+  evUsd: number;
+}
+
+/**
+ * Smallest size (20%, 30%, 40% of equity) whose conservative chance of making `targetUsd` first is high enough
+ * and whose expected result is positive. Returns the reason when none qualifies.
+ */
+export function planPumpEntry(
+  o: { study: PumpStudy | null; group: PumpGroup; equityUsd: number; freeUsd: number; targetUsd: number; roundTrip: number },
+  r = PUMP_RULES,
+  x = PUMP_EXIT,
+): { plan: EntryPlan; reason: null } | { plan: null; reason: string } {
+  const g = o.study?.groups.find((s) => s.group === o.group);
+  if (!g || g.n < r.minStudyN || g.mints < r.minStudyMints) return { plan: null, reason: `estudo ainda pequeno para o grupo ${o.group}` };
+  let best: { lower: number; size: number } | null = null;
+  for (const f of r.sizeFractions) {
+    const size = Math.floor(Math.min(o.equityUsd * f, o.freeUsd, r.maxTradeUsd) * 100) / 100;
+    if (size < r.minTradeUsd) continue;
+    const move = requiredMove(o.targetUsd, size, o.roundTrip, r);
+    const chance = hitChance(o.study, o.group, move);
+    if (!chance) continue;
+    if (!best || chance.lower > best.lower) best = { lower: chance.lower, size };
+    const loss = size * -x.stopLoss + 2 * r.feeUsd;
+    const ev = chance.lower * o.targetUsd - chance.stopFirst * loss - (1 - chance.lower - chance.stopFirst) * 2 * r.feeUsd;
+    if (chance.lower >= r.minProbLower && ev > 0) return { plan: { sizeUsd: size, move, chance, evUsd: Math.round(ev * 100) / 100 }, reason: null };
+  }
+  if (o.freeUsd < r.minTradeUsd) return { plan: null, reason: `saldo livre abaixo de US$ ${r.minTradeUsd}` };
+  if (!best) return { plan: null, reason: `saldo pequeno: US$ ${o.targetUsd.toFixed(2)} exigiria uma alta fora do estudo (acima de +50%)` };
+  return { plan: null, reason: `chance de bater US$ ${o.targetUsd.toFixed(2)} só ${Math.round(best.lower * 100)}% com US$ ${best.size.toFixed(2)} (mínimo ${Math.round(r.minProbLower * 100)}%)` };
+}
+
+// ------------------------------------------------------------------ exits
+/** Profit target in US$ from the R$ target at the current quote (fallback when the quote is missing). */
+export function pumpProfitTargetUsd(usdBrl: number | null, x = PUMP_EXIT): number {
+  return usdBrl != null && usdBrl > 0 ? Math.round((x.profitTargetBrl / usdBrl) * 100) / 100 : x.profitTargetUsdFallback;
 }
 
 export interface PumpOpen {
   costBasisUsd: number;
   /** Already booked on the position (the buy's network fee comes in negative). */
   realizedUsd: number;
-  peakValueUsd: number;
   openedAt: string;
-  sellsDominantCount: number;
 }
 
 export type PumpExit = { action: "hold"; reason: null } | { action: "exit"; reason: string };
-
-/** Profit target in US$ from the R$ target at the current quote (fallback when the quote is missing). */
-export function pumpProfitTargetUsd(usdBrl: number | null, x = PUMP_EXIT): number {
-  return usdBrl != null && usdBrl > 0 ? Math.round((x.profitTargetBrl / usdBrl) * 100) / 100 : x.profitTargetUsdFallback;
-}
 
 export function evaluatePumpExit(p: PumpOpen, valueUsd: number, now: number, targetUsd: number = PUMP_EXIT.profitTargetUsdFallback, x = PUMP_EXIT): PumpExit {
   const basis = p.costBasisUsd;
   if (!(basis > 0)) return { action: "exit", reason: "posição sem custo registrado" };
   const ret = valueUsd / basis - 1;
-  const peak = Math.max(p.peakValueUsd, valueUsd);
-  const peakRet = peak / basis - 1;
-  const ageMin = (now - Date.parse(p.openedAt)) / 60_000;
   const pct = (v: number) => `${v >= 0 ? "+" : ""}${Math.round(v * 100)}%`;
-  if (ret <= x.stopLoss) return { action: "exit", reason: `stop: ${pct(ret)}` };
   const netGain = valueUsd - basis + p.realizedUsd - x.sellFeeUsd;
   if (netGain >= targetUsd) return { action: "exit", reason: `meta de lucro: +US$ ${netGain.toFixed(2)} líquido (${pct(ret)})` };
-  if (ret >= x.takeProfit) return { action: "exit", reason: `meta de lucro: ${pct(ret)}` };
-  if (peakRet >= x.trailArm && valueUsd <= peak * (1 - x.trailGiveBack)) return { action: "exit", reason: `stop móvel: devolveu ${Math.round(x.trailGiveBack * 100)}% do topo (${pct(ret)})` };
-  if (ageMin >= x.timeStopMin && peakRet < x.timeStopMinPeak) return { action: "exit", reason: `tempo: ${x.timeStopMin} min sem decolar (${pct(ret)})` };
+  if (ret <= x.stopLoss) return { action: "exit", reason: `stop: ${pct(ret)}` };
+  const ageMin = (now - Date.parse(p.openedAt)) / 60_000;
   if (ageMin >= x.maxHoldMin) return { action: "exit", reason: `tempo máximo de ${x.maxHoldMin} min (${pct(ret)})` };
-  if (p.sellsDominantCount >= x.sellsDominantChecks && ret < 0) return { action: "exit", reason: `compradores sumiram: vendedores dominando (${pct(ret)})` };
   return { action: "hold", reason: null };
 }
 
@@ -194,19 +253,20 @@ export interface PumpInfo {
     reconciled: boolean | null;
     reconcile_note: string | null;
   };
-  /** Live launch feed (PumpPortal websocket). */
-  feed: "off" | "connecting" | "open";
-  feed_source: string;
+  /** Coins monitored now and how many are in a growing-pool setup. */
   watching: number;
-  launches_seen: number;
+  setups_now: number;
   analyzed: number;
   entered_today: number;
   open: number;
   executing: number;
   last_cycle_at: string | null;
+  /** Study behind every entry. */
+  study_at: string | null;
+  target_usd: number;
   /** Why new entries are on hold while the robot is on (null = free to trade). */
   blocked: string | null;
   ai: string | null;
-  /** Last thing the room's AI decided, in plain words (shown on the room's hero). */
+  /** Last thing the room's AI decided, in plain words. */
   thought: { at: string; text: string } | null;
 }

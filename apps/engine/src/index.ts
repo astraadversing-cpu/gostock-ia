@@ -64,7 +64,7 @@ if (earn) {
   wallet.ensureLiquid = (usd, why) => earn.ensureLiquid(usd, why);
   if (titan) titan.ensureLiquid = (usd, why) => earn.ensureLiquid(usd, why);
 }
-// Sala Pump: fresh pump.fun memecoins with its OWN wallet, ledger and AI budget; starts with the robot OFF.
+// Sala Pump: memecoins with a strongly growing pool, entered by probability; OWN wallet, ledger and AI budget; starts OFF.
 const pumpWallet = new WalletService(supabase, rpc, (level, msg, extra) => log(level, msg, extra), undefined, PUMP_BOOK);
 const pumpAnalyst = new Analyst(process.env.OPENAI_API_KEY);
 const pump = jupiter ? new PumpRoom(supabase, jupiter, pumpAnalyst, pumpWallet, new Executor(jupiter, pumpWallet), (level, msg, extra) => log(level, msg, extra)) : null;
@@ -431,15 +431,15 @@ if (smart.stats.enabled) {
 }
 // Rendimento: first run 90 s after start (wallet reconciled), then every minute.
 if (earn && wallet.ready) setTimeout(() => loop(() => earn.tick(), 60_000, "earn"), 90_000);
-// Sala Pump: live launch feed always; entries only while the owner keeps the robot on; exits always protected.
+// Sala Pump: study of the recorded history + coins whose pool is growing; entries only while the owner keeps the robot on; exits always protected.
 if (pump) {
   await pumpAnalyst.init();
   await pump.recoverInterrupted().catch((e) => log("error", "sala pump: falha na recuperação de ordens", { error: (e as Error).message }));
-  pump.startFeed();
+  // Study first (72 h replay), then the hunt every 30 s on the monitored universe.
+  setTimeout(() => void pump.refreshStudy(true).catch((e) => log("warn", "sala pump: estudo inicial falhou", { error: (e as Error).message })), 40_000);
   setTimeout(() => loop(() => pump.hunt(), 30_000, "pump.hunt"), 60_000);
   loop(() => pump.manage(), 15_000, "pump.manage");
   setTimeout(() => loop(() => pump.convertSol(), 60_000, "pump.convert"), 90_000);
-  setTimeout(() => loop(() => pump.discoverFallback(), 120_000, "pump.discover"), 120_000);
   setTimeout(() => loop(() => pump.pruneHistory(), 3_600_000, "pump.prune"), 300_000);
 }
 // First status note 2 min after start (agents warmed up), then every 10 min.
