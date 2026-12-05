@@ -100,7 +100,7 @@ async function beat(status: string) {
     smart: smart.stats,
     fx,
     last_error: lastError && Date.now() - lastErrorAt < 600_000 ? lastError : null,
-    hunter: titan ? { ...titan.stats, ai_model: analyst.model, ai_status: analyst.enabled ? "ativo" : analyst.disabledReason, ai_stats: analyst.stats } : undefined,
+    hunter: titan ? { ...titan.stats, ai_model: analyst.model, ai_status: !analyst.enabled ? analyst.disabledReason : analyst.stats.answered === 0 && analyst.stats.failed > 0 ? aiProblem(analyst.stats.lastError) : "ativo", ai_stats: analyst.stats } : undefined,
     market: {
       tracked: market.trackedCount,
       known: market.knownCount,
@@ -390,3 +390,12 @@ if (smart.stats.enabled) {
 }
 // First status note 2 min after start (agents warmed up), then every 10 min.
 setTimeout(() => loop(statusNote, 600_000, "status.note"), 120_000);
+
+/** Short reason shown in the app when OpenAI calls fail (e.g. no credits) instead of a misleading "ativo". */
+function aiProblem(err: string | null): string {
+  if (!err) return "sem respostas";
+  if (/credits|insufficient_quota|billing/i.test(err)) return "sem créditos na OpenAI";
+  if (/HTTP 401/.test(err)) return "chave da OpenAI inválida";
+  if (/HTTP 429/.test(err)) return "limite de uso da OpenAI";
+  return `falhando: ${err.slice(0, 80)}`;
+}
