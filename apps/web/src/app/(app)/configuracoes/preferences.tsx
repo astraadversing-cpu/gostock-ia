@@ -76,7 +76,9 @@ export function Preferences() {
         {!s.enabled || !sound?.unlocked ? (
           <div className="flex flex-wrap items-center gap-3 mb-3">
             <p className="text-[13px] text-muted flex-1 min-w-48">
-              {s.enabled ? "O navegador pausou o áudio desde a última visita. Toque para reativar." : "Os navegadores só liberam som depois de um toque seu."}
+              {s.enabled
+                ? "O celular pausou o áudio (tela bloqueada ou app em segundo plano). Qualquer toque no app já reativa sozinho."
+                : "Os navegadores só liberam som depois de um toque seu. Ative uma vez: depois qualquer toque no app reativa sozinho."}
             </p>
             <button className="btn-primary" onClick={enableSound}>Ativar sons</button>
           </div>

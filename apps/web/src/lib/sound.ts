@@ -3,7 +3,7 @@
 import type { AlertTone, SoundCategory, SoundCue, UiPrefs } from "@gostock/core";
 
 // All sounds are synthesized with the Web Audio API: no third-party audio files,
-// nothing plays until the owner turns sound on with a click (browser autoplay rules).
+// Browsers only allow audio after a touch: once the owner turned sound on, ANY touch on the app re-enables it.
 
 type Note = { f: number; t: number; d: number; type?: OscillatorType; g?: number; to?: number };
 
@@ -129,8 +129,21 @@ class SoundEngine {
     return this.ctx?.state === "running";
   }
 
-  /** Must be called from a click/tap handler. */
+  /**
+   * Called on EVERY tap/click/key (not only the first): the phone suspends audio whenever the app goes to the
+   * background or the screen locks, and the next touch anywhere brings it back, so the owner never has to
+   * press "Ativar sons" again. Safe to call often: it does nothing while audio is running.
+   */
   async unlock() {
+    // iOS can leave a context "interrupted" or closed after a call/lock: start a fresh one in this gesture.
+    const st = this.ctx?.state as string | undefined;
+    if (this.ctx && (st === "closed" || st === "interrupted")) {
+      this.stopAmbient();
+      this.ctx.close().catch(() => {});
+      this.ctx = null;
+      this.master = null;
+      this.ambientMaster = null;
+    }
     if (!this.ctx) {
       const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!Ctx) return false;
@@ -154,9 +167,26 @@ class SoundEngine {
       this.ambientMaster = this.ctx.createGain();
       this.ambientMaster.connect(this.ctx.destination);
     }
-    if (this.ctx.state !== "running") await this.ctx.resume().catch(() => {});
+    if (this.ctx.state !== "running") {
+      await this.ctx.resume().catch(() => {});
+      // WebKit only fully unlocks after something actually plays inside the gesture: a 1-sample silent buffer.
+      try {
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.ctx.createBuffer(1, 1, 22_050);
+        src.connect(this.ctx.destination);
+        src.start(0);
+      } catch {
+        /* ignore */
+      }
+    }
     this.apply();
     return this.unlocked;
+  }
+
+  /** Without a gesture: try to resume (works on desktop and often after returning to the app). */
+  async wake() {
+    if (this.ctx && this.ctx.state === "suspended") await this.ctx.resume().catch(() => {});
+    if (this.unlocked) this.apply();
   }
 
   setPrefs(p: UiPrefs["sound"]) {
@@ -175,14 +205,20 @@ class SoundEngine {
 
   play(cue: SoundCue, category: SoundCategory) {
     if (!this.prefs?.enabled || !this.prefs.categories[category]) return;
-    this.notes(CUES[cue]);
+    this.whenReady(() => this.notes(CUES[cue]));
+  }
+
+  /** Plays now, or right after resuming a context the browser paused (if it lets us). */
+  private whenReady(fn: () => void) {
+    if (this.unlocked) return fn();
+    if (this.ctx?.state === "suspended") void this.ctx.resume().then(() => this.unlocked && fn()).catch(() => {});
   }
 
   /** Sound for an incoming notification: the owner's chosen tone, or the per-event cue on "classic". */
   alert(cue: SoundCue, category: SoundCategory) {
     if (!this.prefs?.enabled || !this.prefs.categories[category]) return;
     const tone = this.prefs.tone;
-    this.notes(tone && tone !== "classic" ? TONES[tone] : CUES[cue]);
+    this.whenReady(() => this.notes(tone && tone !== "classic" ? TONES[tone] : CUES[cue]));
   }
 
   /** Preview a tone from the settings screen (ignores the category switches). */

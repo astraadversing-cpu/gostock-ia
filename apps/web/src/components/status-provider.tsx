@@ -143,12 +143,29 @@ export function StatusProvider({ initialPrefs, children }: { initialPrefs: UiPre
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
   }, []);
 
-  // Browsers need a gesture before audio: if sound is on, the first tap anywhere re-enables it.
+  // Browsers need a gesture before audio, and phones pause it again on every lock/background.
+  // Owner request (dez/2026): no more pressing "Ativar sons" — with sound on, ANY touch, click or key brings it back,
+  // and coming back to the app tries to resume it on its own.
   useEffect(() => {
     if (!prefs.sound.enabled) return;
-    const unlock = () => void sound?.unlock();
-    window.addEventListener("pointerdown", unlock, { once: true });
-    return () => window.removeEventListener("pointerdown", unlock);
+    const unlock = () => {
+      if (!sound?.unlocked) void sound?.unlock();
+    };
+    const wake = () => {
+      if (document.visibilityState === "visible") void sound?.wake();
+    };
+    const opts = { capture: true, passive: true } as const;
+    const gestures = ["pointerdown", "touchend", "click", "keydown"] as const;
+    for (const g of gestures) window.addEventListener(g, unlock, opts);
+    document.addEventListener("visibilitychange", wake);
+    window.addEventListener("focus", wake);
+    window.addEventListener("pageshow", wake);
+    return () => {
+      for (const g of gestures) window.removeEventListener(g, unlock, opts);
+      document.removeEventListener("visibilitychange", wake);
+      window.removeEventListener("focus", wake);
+      window.removeEventListener("pageshow", wake);
+    };
   }, [prefs.sound.enabled]);
 
   const announce = useCallback(
