@@ -84,18 +84,19 @@ test("required move: US$ 3 on US$ 40 with 3% round trip ≈ 10.75%", () => {
   assert.ok(Math.abs(requiredMove(3, 40, 0.03) - 0.1075) < 1e-9);
 });
 
-test("plan: bigger balance makes US$ 3 likely; a small one is refused with the reason", () => {
-  const rich = planPumpEntry({ study: STUDY, group: "B", equityUsd: 300, freeUsd: 300, targetUsd: 2.73, roundTrip: 0.03 });
+test("plan: target proportional to the balance, capped at R$ 15", () => {
+  const rich = planPumpEntry({ study: STUDY, group: "B", equityUsd: 300, freeUsd: 300, maxTargetUsd: 2.73, roundTrip: 0.03 });
   assert.ok(rich.plan, rich.reason ?? "");
-  assert.equal(rich.plan!.sizeUsd, 60); // 20% of 300
-  assert.ok(rich.plan!.chance.lower >= 0.55);
-  assert.ok(rich.plan!.evUsd > 0);
-  const poor = planPumpEntry({ study: STUDY, group: "B", equityUsd: 30, freeUsd: 30, targetUsd: 2.73, roundTrip: 0.03 });
-  assert.equal(poor.plan, null);
-  assert.match(poor.reason!, /^chance de bater|^saldo pequeno/);
-  const tiny = planPumpEntry({ study: STUDY, group: "B", equityUsd: 7.88, freeUsd: 7.88, targetUsd: 2.64, roundTrip: 0.03 });
-  assert.match(tiny.reason!, /^saldo da sala \(US\$ 7\.88\) pequeno demais/);
-  const small = planPumpEntry({ study: { ...STUDY, groups: [{ ...STUDY.groups[1]!, mints: 5 }] }, group: "B", equityUsd: 500, freeUsd: 500, targetUsd: 3, roundTrip: 0.03 });
+  assert.equal(rich.plan!.targetUsd, 2.73); // full R$ 15 with a big balance
+  assert.ok(rich.plan!.chance.lower >= 0.55 && rich.plan!.evUsd > 0);
+  const tiny = planPumpEntry({ study: STUDY, group: "B", equityUsd: 7.88, freeUsd: 7.88, maxTargetUsd: 2.64, roundTrip: 0.03 });
+  assert.ok(tiny.plan, tiny.reason ?? "");
+  assert.equal(tiny.plan!.sizeUsd, 7.88); // small room: one trade with the free balance
+  assert.ok(tiny.plan!.targetUsd < 1 && tiny.plan!.targetUsd >= 0.39, String(tiny.plan!.targetUsd));
+  assert.ok(tiny.plan!.chance.lower >= 0.55);
+  const broke = planPumpEntry({ study: STUDY, group: "B", equityUsd: 4, freeUsd: 4, maxTargetUsd: 2.64, roundTrip: 0.03 });
+  assert.match(broke.reason!, /^saldo livre abaixo/);
+  const small = planPumpEntry({ study: { ...STUDY, groups: [{ ...STUDY.groups[1]!, mints: 5 }] }, group: "B", equityUsd: 500, freeUsd: 500, maxTargetUsd: 3, roundTrip: 0.03 });
   assert.match(small.reason!, /^estudo ainda pequeno/);
 });
 

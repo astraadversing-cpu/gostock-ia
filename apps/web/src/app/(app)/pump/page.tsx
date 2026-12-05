@@ -29,7 +29,7 @@ export default async function PumpPage() {
   const [{ data: ps }, { data: wallets }, { data: open }, { data: closed }, { data: cands }, { data: withdrawals }, { data: deposits }, { data: settings }, { data: studyRow }] = await Promise.all([
     supabase.from("pump_settings").select("enabled").maybeSingle(),
     supabase.from("wallets").select("kind,address,active_from,revoked_at,created_at").in("kind", ["pump", "withdrawal"]).is("revoked_at", null),
-    supabase.from("pump_positions").select("id,mint,symbol,name,status,cost_usd,cost_basis_usd,last_value_usd,peak_value_usd,score,entry_reason,opened_at,graduated").in("status", ["open", "closing", "exit_stuck"]).order("opened_at", { ascending: false }),
+    supabase.from("pump_positions").select("id,mint,symbol,name,status,cost_usd,cost_basis_usd,last_value_usd,peak_value_usd,score,entry_reason,opened_at,graduated,target_usd").in("status", ["open", "closing", "exit_stuck"]).order("opened_at", { ascending: false }),
     supabase.from("pump_positions").select("id,mint,symbol,cost_usd,realized_pnl_usd,exit_reason,opened_at,closed_at").eq("status", "closed").order("closed_at", { ascending: false }).limit(15),
     supabase.from("pump_candidates").select("id,mint,symbol,name,score,decision,reasons,ai,size_usd,created_at").order("created_at", { ascending: false }).limit(15),
     supabase.from("pump_withdrawals").select("id,asset,amount,status,error,requested_at").order("requested_at", { ascending: false }).limit(5),
@@ -103,6 +103,7 @@ export default async function PumpPage() {
                       <p>{usd(value)}</p>
                       <p className={tone(ret)}>{`${ret >= 0 ? "+" : ""}${(ret * 100).toFixed(1)}%`}</p>
                       <p className="text-muted">custo {usd(basis)}</p>
+                      {p.target_usd != null && <p className="text-[#CFFF6B]">meta +{usd(n(p.target_usd))}</p>}
                       <div className="mt-1">
                         <ClosePosition id={p.id} />
                       </div>
@@ -122,7 +123,7 @@ export default async function PumpPage() {
               <CopyAddress address={pumpWallet.address} />
               <p className="text-[12px] text-muted">
                 Rede <b>Solana</b>. Envie SOL e/ou USDC. Com o robô ligado, o SOL acima de {PUMP_RULES.reserveSol} SOL vira USDC sozinho (o resto fica para taxas). Este endereço é só da Sala Pump: não
-                mexe no saldo da tela inicial. Para a meta de R$ 15 ter boa chance, o estudo pede cerca de US$ 100 (≈ R$ 550) ou mais na sala.
+                mexe no saldo da tela inicial. A meta de lucro cresce com o saldo: com uns US$ 100 (≈ R$ 550) na sala ela chega aos R$ 15 por operação.
               </p>
               {deposits && deposits.length > 0 && (
                 <ul className="text-[12px] space-y-1 border-t border-line pt-2">
@@ -172,10 +173,10 @@ export default async function PumpPage() {
           <ul className="text-[12px] space-y-1.5 text-muted">
             <li>Nada de moeda recém-lançada: só pares com {PUMP_RULES.minPairAgeMin} min ou mais e pool de US$ {PUMP_RULES.minPoolUsd / 1000} mil ou mais.</li>
             <li>Entra só com pool +{PUMP_RULES.groupB.pool * 100}% e preço +{PUMP_RULES.groupB.price * 100}% em 30 min (ou mais), perto da máxima e com mais compradores que vendedores.</li>
-            <li>Calcula a alta necessária para lucrar R$ {PUMP_EXIT.profitTargetBrl} com taxas e custo, e só entra se o estudo der chance conservadora de {PUMP_RULES.minProbLower * 100}% ou mais e resultado esperado positivo.</li>
-            <li>Tamanho: o menor entre {PUMP_RULES.sizeFractions.map((f) => `${f * 100}%`).join(", ")} do saldo que atinja a chance (US$ {PUMP_RULES.minTradeUsd}–{PUMP_RULES.maxTradeUsd}), máximo {PUMP_RULES.maxOpen} posições.</li>
+            <li>Meta de lucro proporcional ao saldo, até R$ {PUMP_EXIT.profitTargetBrl}: escolhe a maior meta que o estudo dá com chance conservadora de {PUMP_RULES.minProbLower * 100}% ou mais e resultado esperado positivo (já descontando taxas e custo).</li>
+            <li>Tamanho: {PUMP_RULES.sizeFractions.map((f) => `${f * 100}%`).join(", ")} do saldo (US$ {PUMP_RULES.minTradeUsd}–{PUMP_RULES.maxTradeUsd}); com saldo pequeno usa o saldo livre numa operação só; máximo {PUMP_RULES.maxOpen} posições.</li>
             <li>RugCheck sem risco crítico, custo de ida e volta até {PUMP_RULES.maxRoundTrip * 100}% e a IA não pode vetar.</li>
-            <li>Saída: vende tudo ao lucrar R$ {PUMP_EXIT.profitTargetBrl} líquidos e parte para outra; stop {PUMP_EXIT.stopLoss * 100}%; no máximo {PUMP_EXIT.maxHoldMin} min (igual ao estudo).</li>
+            <li>Saída: vende tudo ao bater a meta da operação e parte para outra; stop {PUMP_EXIT.stopLoss * 100}%; no máximo {PUMP_EXIT.maxHoldMin} min (igual ao estudo).</li>
             <li>Pausa no dia se perder {PUMP_RULES.dailyLossPct * 100}% e não recompra a mesma moeda por {PUMP_RULES.cooldownMin / 60} h.</li>
           </ul>
         </Panel>

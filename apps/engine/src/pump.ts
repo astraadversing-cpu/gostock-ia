@@ -223,7 +223,7 @@ export class PumpRoom {
   private async consider(x: LiveSetup, v: SetupView): Promise<string | null> {
     const sym = x.symbol ?? `${x.mint.slice(0, 4)}…`;
     const group = v.group!;
-    const target = pumpProfitTargetUsd(this.usdBrl);
+    const maxTarget = pumpProfitTargetUsd(this.usdBrl);
     const reasons: string[] = [];
     let decision: "entered" | "rejected" | "vetoed" = "vetoed";
     let rt: Awaited<ReturnType<Jupiter["roundTrip"]>> | null = null;
@@ -235,8 +235,8 @@ export class PumpRoom {
     const { count: recent } = await this.db.from("pump_positions").select("id", { count: "exact", head: true }).eq("mint", x.mint).gte("opened_at", since);
     if ((recent ?? 0) > 0) reasons.push("já operada nas últimas 2 h (quarentena)");
 
-    // 1) Study: smallest size whose conservative chance of reaching the target first is good enough.
-    let plan = reasons.length ? null : planPumpEntry({ study: this.study, group, equityUsd: p.equity, freeUsd: p.free, targetUsd: target, roundTrip: ROUND_TRIP_GUESS });
+    // 1) Study: size and a profit target proportional to it (up to R$ 15) with a good conservative chance.
+    let plan = reasons.length ? null : planPumpEntry({ study: this.study, group, equityUsd: p.equity, freeUsd: p.free, maxTargetUsd: maxTarget, roundTrip: ROUND_TRIP_GUESS });
     if (plan && !plan.plan) reasons.push(plan.reason);
 
     // 2) Scam check: the collector's RugCheck if fresh, otherwise a direct one.
@@ -263,7 +263,7 @@ export class PumpRoom {
         if (rt.cost > PUMP_RULES.maxRoundTrip) reasons.push(`custo de ida e volta ${(rt.cost * 100).toFixed(1)}% (máx. ${PUMP_RULES.maxRoundTrip * 100}%)`);
         else {
           const quotedSize = plan.plan.sizeUsd;
-          plan = planPumpEntry({ study: this.study, group, equityUsd: p.equity, freeUsd: p.free, targetUsd: target, roundTrip: rt.cost });
+          plan = planPumpEntry({ study: this.study, group, equityUsd: p.equity, freeUsd: p.free, maxTargetUsd: maxTarget, roundTrip: rt.cost });
           if (!plan.plan) reasons.push(plan.reason);
           else if (Math.abs(plan.plan.sizeUsd - quotedSize) > 0.01) {
             rt = await this.jupiter.roundTrip(x.mint, plan.plan.sizeUsd, true);
@@ -277,9 +277,10 @@ export class PumpRoom {
 
     // 4) AI analyst reads the numbers and the study; a strong "contra" vetoes.
     const pl = plan?.plan ?? null;
+    const target = pl?.targetUsd ?? maxTarget;
     if (!reasons.length && pl && rt) {
       aiView = await this.ai.assess({
-        contexto: `Sala Pump: memecoin com pool já crescendo forte. Plano: comprar US$ ${pl.sizeUsd.toFixed(2)} e vender tudo ao lucrar US$ ${target.toFixed(2)} (R$ 15) líquidos; stop -20%; no máximo 90 min. ` +
+        contexto: `Sala Pump: memecoin com pool já crescendo forte. Plano: comprar US$ ${pl.sizeUsd.toFixed(2)} e vender tudo ao lucrar US$ ${target.toFixed(2)} líquidos (meta proporcional ao saldo); stop -20%; no máximo 90 min. ` +
           "O estudo do histórico de 72 h (snapshots de 1 min) diz com que frequência setups iguais atingiram a alta necessária antes do stop. Seja cético: diga contra se os números parecerem pump artificial, distribuição ou exaustão.",
         token: x.symbol,
         nome: x.name,
@@ -309,7 +310,7 @@ export class PumpRoom {
       } else decision = "entered";
     }
 
-    const studyNote = pl ? `alta necessária +${(pl.move * 100).toFixed(1)}%; estudo: ${Math.round(pl.chance.p * 100)}% bateram antes do stop (conservador ${Math.round(pl.chance.lower * 100)}%, ${pl.chance.mints} moedas)` : null;
+    const studyNote = pl ? `meta +US$ ${pl.targetUsd.toFixed(2)}; alta necessária +${(pl.move * 100).toFixed(1)}%; estudo: ${Math.round(pl.chance.p * 100)}% bateram antes do stop (conservador ${Math.round(pl.chance.lower * 100)}%, ${pl.chance.mints} moedas)` : null;
     const { data: cand } = await this.db
       .from("pump_candidates")
       .insert({
@@ -332,7 +333,7 @@ export class PumpRoom {
     }
     const why = `pool ${fmtPct(v.poolGrowth)} e preço ${fmtPct(v.priceGrowth)} em 30 min; ${studyNote}; custo ida e volta ${(rt.cost * 100).toFixed(1)}%`;
     this.think(`Entrando em ${sym} com US$ ${pl.sizeUsd.toFixed(2)} para buscar +US$ ${target.toFixed(2)}: ${aiView ? aiView.thesis.slice(0, 140) : why}`);
-    await this.buy({ mint: x.mint, symbol: x.symbol, name: x.name, size: pl.sizeUsd, score: Math.round(pl.chance.lower * 100), reason: why, aiThesis: aiView?.thesis ?? null, candidateId: (cand?.id as string) ?? null, quotedSellUsd: rt.sellUsd, mcap: x.mcap, liquidity: x.l, graduated: true });
+    await this.buy({ mint: x.mint, symbol: x.symbol, name: x.name, size: pl.sizeUsd, target: pl.targetUsd, score: Math.round(pl.chance.lower * 100), reason: why, aiThesis: aiView?.thesis ?? null, candidateId: (cand?.id as string) ?? null, quotedSellUsd: rt.sellUsd, mcap: x.mcap, liquidity: x.l, graduated: true });
     return null;
   }
 
@@ -347,7 +348,7 @@ export class PumpRoom {
     if (fill.landed && fill.solDelta !== 0) await this.wallet.postLedger(this.wallet.solFeeEntries(fill.solDelta), "order_fee", orderId, "taxa de rede");
   }
 
-  private async buy(plan: { mint: string; symbol: string | null; name: string | null; size: number; score: number; reason: string; aiThesis: string | null; candidateId: string | null; quotedSellUsd: number; mcap: number | null; liquidity: number | null; graduated: boolean }) {
+  private async buy(plan: { mint: string; symbol: string | null; name: string | null; size: number; target: number; score: number; reason: string; aiThesis: string | null; candidateId: string | null; quotedSellUsd: number; mcap: number | null; liquidity: number | null; graduated: boolean }) {
     const owner = await this.owner();
     const l = await this.wallet.ledger();
     if ((l["available:USDC"] ?? 0) < plan.size) return;
@@ -407,6 +408,7 @@ export class PumpRoom {
         last_value_usd: est,
         peak_value_usd: est,
         score: plan.score,
+        target_usd: plan.target,
         entry_mcap_usd: plan.mcap,
         entry_liquidity_usd: plan.liquidity,
         graduated: plan.graduated,
@@ -420,7 +422,7 @@ export class PumpRoom {
     await this.db.from("pump_orders").update({ status: "finalized", position_id: pos?.id ?? null, actual_out: fill.outputReceived.toString(), fee_sol: -fill.solDelta, fee_usd: feeUsd, finalized_at: new Date().toISOString() }).eq("id", order.id);
     this.enteredToday++;
     this.openCount++;
-    await this.alert("success", "BUY_EXECUTED", "COMPRA EXECUTADA", `${sym}: US$ ${spent.toFixed(2)} da carteira da sala, confirmada on-chain. ${plan.reason}.`, { mint: plan.mint, size_usd: spent, signature: fill.signature });
+    await this.alert("success", "BUY_EXECUTED", "COMPRA EXECUTADA", `${sym}: US$ ${spent.toFixed(2)} da carteira da sala, confirmada on-chain. Vende tudo ao lucrar +US$ ${plan.target.toFixed(2)} líquidos. ${plan.reason}.`, { mint: plan.mint, size_usd: spent, signature: fill.signature });
     this.log("info", "sala pump: compra executada", { symbol: sym, spent, signature: fill.signature });
   }
 
@@ -452,7 +454,7 @@ export class PumpRoom {
         { costBasisUsd: Number(p.cost_basis_usd), realizedUsd: Number(p.realized_pnl_usd ?? 0), openedAt: p.opened_at as string },
         value,
         now,
-        pumpProfitTargetUsd(this.usdBrl),
+        p.target_usd != null ? Number(p.target_usd) : pumpProfitTargetUsd(this.usdBrl),
       );
       if (d.action === "exit") await this.sell({ ...p, last_value_usd: value }, d.reason);
     }

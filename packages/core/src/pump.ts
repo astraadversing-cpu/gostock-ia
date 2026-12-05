@@ -24,6 +24,11 @@ export const PUMP_RULES = {
   minStudyMints: 20,
   /** Sizes tried, smallest first: share of the room's equity. A bigger size needs a smaller move for US$ 3. */
   sizeFractions: [0.2, 0.3, 0.4],
+  /** Profit targets tried, as a share of the size (largest first, capped at R$ 15). */
+  targetPcts: [0.3, 0.25, 0.2, 0.15, 0.12, 0.1, 0.08, 0.06, 0.05],
+  /** Never aim below this: smaller would be eaten by fees. */
+  minTargetPct: 0.05,
+  minTargetUsd: 0.2,
   minTradeUsd: 5,
   maxTradeUsd: 60,
   maxOpen: 3,
@@ -40,7 +45,7 @@ export const PUMP_RULES = {
 
 /** Exits match the study: target first, stop −20%, 90 minutes. */
 export const PUMP_EXIT = {
-  /** Owner rule: net profit of R$ 15 → sell everything and go to the next coin. */
+  /** Owner rule: profit target proportional to the balance, at most R$ 15 net → sell everything, next coin. */
   profitTargetBrl: 15,
   profitTargetUsdFallback: 3,
   sellFeeUsd: 0.05,
@@ -179,41 +184,58 @@ export function requiredMove(targetUsd: number, sizeUsd: number, roundTrip: numb
 
 export interface EntryPlan {
   sizeUsd: number;
+  /** Net profit (US$) that closes this trade: proportional to the size, at most R$ 15. */
+  targetUsd: number;
   move: number;
   chance: HitChance;
-  /** Expected result in US$ with the conservative chance. */
+  /** Expected result in US$ (study rates). */
   evUsd: number;
 }
 
+/** Sizes to try: 20/30/40% of equity; a small room (40% below US$ 5) uses its free balance in one trade. */
+export function pumpSizes(equityUsd: number, freeUsd: number, r = PUMP_RULES): number[] {
+  const cap = (v: number) => Math.floor(Math.min(v, freeUsd, r.maxTradeUsd) * 100) / 100;
+  const sizes = r.sizeFractions.map((f) => cap(equityUsd * f)).filter((v) => v >= r.minTradeUsd);
+  if (!sizes.length && freeUsd >= r.minTradeUsd) sizes.push(cap(freeUsd));
+  return [...new Set(sizes)];
+}
+
 /**
- * Smallest size (20%, 30%, 40% of equity) whose conservative chance of making `targetUsd` first is high enough
- * and whose expected result is positive. Returns the reason when none qualifies.
+ * Owner rule (dez/2026): the profit target is proportional to the balance, up to R$ 15.
+ * For each size, the largest target whose conservative chance of coming first is high enough and whose
+ * expected result is positive; across sizes, the plan with the largest target (smaller size on ties).
  */
 export function planPumpEntry(
-  o: { study: PumpStudy | null; group: PumpGroup; equityUsd: number; freeUsd: number; targetUsd: number; roundTrip: number },
+  o: { study: PumpStudy | null; group: PumpGroup; equityUsd: number; freeUsd: number; maxTargetUsd: number; roundTrip: number },
   r = PUMP_RULES,
   x = PUMP_EXIT,
 ): { plan: EntryPlan; reason: null } | { plan: null; reason: string } {
   const g = o.study?.groups.find((s) => s.group === o.group);
   if (!g || g.n < r.minStudyN || g.mints < r.minStudyMints) return { plan: null, reason: `estudo ainda pequeno para o grupo ${o.group}` };
-  let best: { lower: number; size: number } | null = null;
-  let tried = 0;
-  for (const f of r.sizeFractions) {
-    const size = Math.floor(Math.min(o.equityUsd * f, o.freeUsd, r.maxTradeUsd) * 100) / 100;
-    if (size < r.minTradeUsd) continue;
-    tried++;
-    const move = requiredMove(o.targetUsd, size, o.roundTrip, r);
-    const chance = hitChance(o.study, o.group, move);
-    if (!chance) continue;
-    if (!best || chance.lower > best.lower) best = { lower: chance.lower, size };
-    const loss = size * -x.stopLoss + 2 * r.feeUsd;
-    const ev = chance.lower * o.targetUsd - chance.stopFirst * loss - (1 - chance.lower - chance.stopFirst) * 2 * r.feeUsd;
-    if (chance.lower >= r.minProbLower && ev > 0) return { plan: { sizeUsd: size, move, chance, evUsd: Math.round(ev * 100) / 100 }, reason: null };
-  }
   if (o.freeUsd < r.minTradeUsd) return { plan: null, reason: `saldo livre abaixo de US$ ${r.minTradeUsd}` };
-  if (!tried) return { plan: null, reason: `saldo da sala (US$ ${o.equityUsd.toFixed(2)}) pequeno demais para buscar US$ ${o.targetUsd.toFixed(2)} com boa chance; o estudo pede uns US$ 100` };
-  if (!best) return { plan: null, reason: `saldo pequeno: US$ ${o.targetUsd.toFixed(2)} exigiria uma alta fora do estudo (acima de +50%)` };
-  return { plan: null, reason: `chance de bater US$ ${o.targetUsd.toFixed(2)} só ${Math.round(best.lower * 100)}% com US$ ${best.size.toFixed(2)} (mínimo ${Math.round(r.minProbLower * 100)}%)` };
+  let chosen: EntryPlan | null = null;
+  let best: { lower: number; size: number; target: number } | null = null;
+  for (const size of pumpSizes(o.equityUsd, o.freeUsd, r)) {
+    const floor = Math.min(o.maxTargetUsd, Math.max(r.minTargetUsd, r.minTargetPct * size));
+    const targets = [o.maxTargetUsd, ...r.targetPcts.map((p) => p * size)]
+      .map((t) => Math.floor(Math.min(t, o.maxTargetUsd) * 100) / 100)
+      .filter((t) => t >= floor);
+    for (const target of [...new Set(targets)].sort((a, b) => b - a)) {
+      const move = requiredMove(target, size, o.roundTrip, r);
+      const chance = hitChance(o.study, o.group, move);
+      if (!chance) continue;
+      if (!best || chance.lower > best.lower) best = { lower: chance.lower, size, target };
+      const loss = size * -x.stopLoss + 2 * r.feeUsd;
+      const ev = chance.p * target - chance.stopFirst * loss - (1 - chance.p - chance.stopFirst) * 2 * r.feeUsd;
+      if (chance.lower >= r.minProbLower && ev > 0) {
+        if (!chosen || target > chosen.targetUsd) chosen = { sizeUsd: size, targetUsd: target, move, chance, evUsd: Math.round(ev * 100) / 100 };
+        break;
+      }
+    }
+  }
+  if (chosen) return { plan: chosen, reason: null };
+  if (!best) return { plan: null, reason: "nenhuma meta possível dentro do estudo com este saldo" };
+  return { plan: null, reason: `melhor chance ${Math.round(best.lower * 100)}% (lucro de US$ ${best.target.toFixed(2)} com US$ ${best.size.toFixed(2)}); mínimo ${Math.round(r.minProbLower * 100)}% com resultado esperado positivo` };
 }
 
 // ------------------------------------------------------------------ exits
@@ -266,6 +288,7 @@ export interface PumpInfo {
   last_cycle_at: string | null;
   /** Study behind every entry. */
   study_at: string | null;
+  /** Ceiling of the profit target (R$ 15 in dollars); each trade's own target is proportional to its size. */
   target_usd: number;
   /** Why new entries are on hold while the robot is on (null = free to trade). */
   blocked: string | null;
