@@ -41,6 +41,9 @@ export class Analyst {
     } catch (e) {
       this.disabledReason = `falha ao listar modelos: ${(e as Error).message}`;
     }
+    // One tiny call at start-up so the heartbeat shows at once whether answers really come back
+    // (listing models works even without credits; chat completions do not).
+    if (this.enabled) await this.chat("Responda apenas com a palavra ok.", "teste de conexão", null, 25_000).catch(() => null);
   }
 
   private budgetOk() {
