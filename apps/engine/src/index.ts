@@ -390,6 +390,8 @@ if (smart.stats.enabled) {
 }
 // First status note 2 min after start (agents warmed up), then every 10 min.
 setTimeout(() => loop(statusNote, 600_000, "status.note"), 120_000);
+// While OpenAI keeps failing (e.g. no credits), re-test every 5 min so the app shows when it is back.
+setTimeout(() => loop(async () => { if (analyst.failing) await analyst.selfTest(); }, 300_000, "ai.retest"), 300_000);
 
 /** Short reason shown in the app when OpenAI calls fail (e.g. no credits) instead of a misleading "ativo". */
 function aiProblem(err: string | null): string {

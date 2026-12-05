@@ -43,7 +43,16 @@ export class Analyst {
     }
     // One tiny call at start-up so the heartbeat shows at once whether answers really come back
     // (listing models works even without credits; chat completions do not).
+    await this.selfTest();
+  }
+
+  async selfTest() {
     if (this.enabled) await this.chat("Responda apenas com a palavra ok.", "teste de conexão", null, 25_000).catch(() => null);
+  }
+
+  /** True while every call since start failed (e.g. no credits): worth re-testing so recovery shows up on its own. */
+  get failing() {
+    return this.stats.answered === 0 && this.stats.failed > 0;
   }
 
   private budgetOk() {
