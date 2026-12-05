@@ -210,3 +210,58 @@ input[type="range"] { accent-color: var(--color-electric); }
 .bx-pop { animation: bx-pop 0.6s cubic-bezier(.2, 1.6, .4, 1); }
 @keyframes bx-pop { 0% { transform: scale(0.6); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
 [data-motion="off"] .bx-trace, [data-motion="off"] .bx-fade-in { stroke-dashoffset: 0; opacity: 1; }
+
+/* ---------------- Splash (opening screen, 4 s) — crystal based on Uiverse.io by Juanes200122, in the bot's green */
+.gs-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: radial-gradient(circle at 50% 42%, #0d1a10 0%, var(--color-void) 62%);
+  transition: opacity 450ms ease, visibility 450ms ease;
+}
+.gs-splash--out { opacity: 0; visibility: hidden; }
+.gs-splash__glow {
+  position: absolute;
+  width: 260px;
+  height: 260px;
+  top: calc(50% - 190px);
+  border-radius: 9999px;
+  background: radial-gradient(circle, rgba(168, 240, 46, 0.22), transparent 65%);
+  filter: blur(8px);
+  animation: gs-glow 4s ease-in-out infinite;
+}
+.gs-splash__crystal { width: 200px; height: 200px; position: relative; overflow: visible; filter: drop-shadow(0 0 18px rgba(168, 240, 46, 0.35)); }
+.gs-splash__brand { position: relative; margin-top: 18px; font-size: 22px; font-weight: 600; letter-spacing: -0.01em; color: var(--color-ink); }
+.gs-splash__brand span { color: var(--color-electric-2); }
+.gs-splash__hint { position: relative; font-size: 12px; color: var(--color-muted); letter-spacing: 0.08em; text-transform: uppercase; }
+.gs-splash__bar { position: relative; margin-top: 14px; width: 160px; height: 3px; border-radius: 9999px; background: var(--color-line); overflow: hidden; }
+.gs-splash__bar span {
+  position: absolute;
+  inset: 0;
+  transform-origin: left;
+  background: linear-gradient(90deg, #7FC31C, var(--color-electric), var(--color-electric-2));
+  box-shadow: 0 0 10px rgba(168, 240, 46, 0.6);
+  animation: gs-progress 4s linear forwards;
+}
+.gs-splash__bounce { animation: gs-bounce 4s ease-in-out infinite; translate: 0px 36px; }
+.gs-splash__bounce2 { animation: gs-bounce2 4s ease-in-out infinite; animation-delay: 0.5s; translate: 0px 46px; }
+.gs-splash__particle { animation: gs-particles 4s ease-in-out infinite; }
+.gs-splash__stop { animation: gs-umbral 4s infinite; }
+
+@keyframes gs-bounce { 0%, 100% { translate: 0px 36px; } 50% { translate: 0px 46px; } }
+@keyframes gs-bounce2 { 0%, 100% { translate: 0px 46px; } 50% { translate: 0px 56px; } }
+@keyframes gs-particles { 0%, 100% { translate: 0px 16px; } 50% { translate: 0px 6px; } }
+@keyframes gs-umbral { 0%, 100% { stop-opacity: 0.18; } 50% { stop-opacity: 0.52; } }
+@keyframes gs-glow { 0%, 100% { opacity: 0.7; transform: scale(0.96); } 50% { opacity: 1; transform: scale(1.04); } }
+@keyframes gs-progress { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .gs-splash__bounce, .gs-splash__bounce2, .gs-splash__particle, .gs-splash__stop, .gs-splash__glow { animation: none; }
+}
+[data-motion="off"] .gs-splash__bounce, [data-motion="off"] .gs-splash__bounce2, [data-motion="off"] .gs-splash__particle,
+[data-motion="off"] .gs-splash__stop, [data-motion="off"] .gs-splash__glow { animation: none; }
