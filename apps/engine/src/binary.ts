@@ -19,6 +19,33 @@ const DECISION_EVERY_MS = 180_000;
 const COOLDOWN_MS = 60_000;
 
 type WalletRow = { wallet_id: string; type: string; balances?: Record<string, { balance?: string }> };
+
+/**
+ * The wallets list as documented is an array; accept the other shapes the API may use too
+ * ({ wallets: [...] }, { items: [...] }, or one object per id) and report anything else once.
+ */
+export function walletList(raw: unknown, onUnknown?: (keys: string[]) => void): WalletRow[] {
+  const norm = (w: Record<string, unknown>, id?: string): WalletRow => {
+    let balances = w.balances as WalletRow["balances"] | undefined;
+    // Also accept a flat { currency, balance } wallet.
+    if (!balances && typeof w.currency === "string") balances = { [w.currency]: { balance: String(w.balance ?? 0) } };
+    // And balances given as a list of { currency, balance }.
+    if (Array.isArray(balances)) {
+      balances = Object.fromEntries((balances as { currency?: string; balance?: unknown }[]).filter((b) => b.currency).map((b) => [b.currency!, { balance: String(b.balance ?? 0) }]));
+    }
+    return { wallet_id: String(w.wallet_id ?? w.id ?? id ?? ""), type: String(w.type ?? w.wallet_type ?? "main"), balances };
+  };
+  if (Array.isArray(raw)) return raw.map((w) => norm(w as Record<string, unknown>));
+  if (raw && typeof raw === "object") {
+    const o = raw as Record<string, unknown>;
+    for (const k of ["wallets", "items", "data", "list"]) if (Array.isArray(o[k])) return (o[k] as Record<string, unknown>[]).map((w) => norm(w));
+    if ("wallet_id" in o || "balances" in o) return [norm(o)];
+    const vals = Object.entries(o).filter(([, v]) => v && typeof v === "object" && !Array.isArray(v));
+    if (vals.length && vals.every(([, v]) => "balances" in (v as object) || "currency" in (v as object))) return vals.map(([id, v]) => norm(v as Record<string, unknown>, id));
+    onUnknown?.(Object.keys(o).slice(0, 12));
+  }
+  return [];
+}
 type AccountRow = { account_id: string; account_type: string; currency: string; balance: number; status: string };
 
 /** Active Options account of the wanted type; when there are several, the one holding the most money. */
@@ -290,8 +317,17 @@ export class BinaryTrader {
   private async refreshWallets() {
     if (!this.creds) return;
     try {
-      const list = (await this.rest("/wallet/v1/wallets", this.creds)) as WalletRow[];
-      this.info.wallets = (list ?? []).map((w) => ({
+      let unknownKeys: string[] | null = null;
+      const list = walletList(await this.rest("/wallet/v1/wallets", this.creds), (keys) => {
+        unknownKeys = keys;
+        this.log("warn", "deriv: formato de carteiras desconhecido", { keys });
+      });
+      if (unknownKeys) {
+        this.info.wallets = null;
+        this.info.wallets_error = `formato desconhecido: ${(unknownKeys as string[]).join(",")}`;
+        return;
+      }
+      this.info.wallets = list.map((w) => ({
         id: w.wallet_id,
         type: w.type,
         balances: Object.fromEntries(Object.entries(w.balances ?? {}).map(([cur, b]) => [cur, Number(b?.balance ?? 0)])),
@@ -316,7 +352,7 @@ export class BinaryTrader {
     const currency = this.info.currency ?? "USD";
     let wallets: WalletRow[];
     try {
-      wallets = ((await this.rest("/wallet/v1/wallets", creds)) as WalletRow[]) ?? [];
+      wallets = walletList(await this.rest("/wallet/v1/wallets", creds));
     } catch (e) {
       const m = (e as Error).message;
       return { ok: false, message: /HTTP 403/.test(m) ? "o token não tem a permissão Payments: crie um token com Trade + Payments e troque em Gerenciar conexão" : m };

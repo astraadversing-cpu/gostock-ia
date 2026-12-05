@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { walletList } from "./binary.ts";
 import { dayStats, ema, entryBlock, features, payoutPct, rsi, saoPauloDayStart, type BinarySettings, type Candle } from "./binary-core.ts";
 
 const S: BinarySettings = {
@@ -61,4 +62,16 @@ test("payout percent and day stats", () => {
 test("São Paulo day starts at 03:00 UTC", () => {
   assert.equal(saoPauloDayStart(new Date("2026-12-05T15:00:00Z")), "2026-12-05T03:00:00.000Z");
   assert.equal(saoPauloDayStart(new Date("2026-12-05T02:00:00Z")), "2026-12-04T03:00:00.000Z");
+});
+
+test("Deriv wallet list in its possible shapes", () => {
+  const doc = [{ wallet_id: "w1", type: "main", balances: { USD: { balance: "3.50" } } }];
+  assert.equal(walletList(doc)[0].balances!.USD.balance, "3.50");
+  assert.equal(walletList({ wallets: doc })[0].wallet_id, "w1");
+  assert.equal(walletList({ w9: { type: "main", balances: { USDC: { balance: "12" } } } })[0].wallet_id, "w9");
+  assert.equal(walletList({ wallet_id: "w2", currency: "USD", balance: 1 })[0].balances!.USD.balance, "1");
+  assert.equal(walletList([{ id: "w3", balances: [{ currency: "USDC", balance: "7" }] }])[0].balances!.USDC.balance, "7");
+  let seen: string[] = [];
+  assert.deepEqual(walletList({ foo: 1 }, (k) => (seen = k)), []);
+  assert.deepEqual(seen, ["foo"]);
 });
