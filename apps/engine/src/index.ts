@@ -100,7 +100,7 @@ async function beat(status: string) {
     smart: smart.stats,
     fx,
     last_error: lastError && Date.now() - lastErrorAt < 600_000 ? lastError : null,
-    hunter: titan ? { ...titan.stats, ai_model: analyst.model, ai_status: analyst.enabled ? "ativo" : analyst.disabledReason } : undefined,
+    hunter: titan ? { ...titan.stats, ai_model: analyst.model, ai_status: analyst.enabled ? "ativo" : analyst.disabledReason, ai_stats: analyst.stats } : undefined,
     market: {
       tracked: market.trackedCount,
       known: market.knownCount,

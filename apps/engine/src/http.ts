@@ -59,7 +59,9 @@ export class Source {
         if (res.status === 429 || res.status >= 500) {
           const retryAfter = Number(res.headers.get("retry-after"));
           this.nextAt = Date.now() + (Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 5_000 * (i + 1));
-          throw new Error(`HTTP ${res.status}`);
+          // Keep the provider's reason (e.g. OpenAI "insufficient_quota" vs a plain rate limit).
+          const text = (await res.text().catch(() => "")).slice(0, 160);
+          throw new Error(`HTTP ${res.status}${text ? `: ${text}` : ""}`);
         }
         if (!res.ok) {
           const text = (await res.text().catch(() => "")).slice(0, 160);

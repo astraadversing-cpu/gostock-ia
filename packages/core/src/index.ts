@@ -67,6 +67,7 @@ export interface WorkerInfo {
     lastCycleMs: number | null;
     ai_model: string | null;
     ai_status: string | null;
+    ai_stats?: { answered: number; failed: number; lastError: string | null; lastAnswerAt: string | null };
     /** Why real entries are on hold (real modes only). */
     blocked?: string | null;
   };

@@ -19,6 +19,8 @@ export class Analyst {
   model: string | null = null;
   disabledReason: string | null = null;
   private calls: number[] = [];
+  /** Visible in the heartbeat: answers that came back usable, and the last failure reason. */
+  stats = { answered: 0, failed: 0, lastError: null as string | null, lastAnswerAt: null as string | null };
 
   constructor(private readonly apiKey: string | undefined) {
     this.source = new Source("openai", 500, 12_000, apiKey ? { authorization: `Bearer ${apiKey}` } : {});
@@ -56,13 +58,32 @@ export class Analyst {
         { role: "system", content: system },
         { role: "user", content: user },
       ],
-      max_completion_tokens: 2_000,
+      max_completion_tokens: 4_000,
     };
+    // GPT-5 models reason before answering: with the default effort the reasoning could use the whole token
+    // budget and time limit, leaving an empty answer. Short structured verdicts need little reasoning.
+    if (this.model?.startsWith("gpt-5")) body.reasoning_effort = "low";
     if (schema) body.response_format = { type: "json_schema", json_schema: { name: "result", strict: true, schema } };
-    const res = (await this.source.postJson(`${API}/chat/completions`, body, 1, timeoutMs)) as {
-      choices?: { message?: { content?: string } }[];
-    };
-    return res.choices?.[0]?.message?.content ?? null;
+    try {
+      const res = (await this.source.postJson(`${API}/chat/completions`, body, 1, timeoutMs)) as {
+        choices?: { message?: { content?: string; refusal?: string }; finish_reason?: string }[];
+      };
+      const choice = res.choices?.[0];
+      const content = choice?.message?.content?.trim();
+      if (!content) {
+        this.stats.failed++;
+        this.stats.lastError = `resposta vazia (${choice?.message?.refusal ? "recusa" : choice?.finish_reason ?? "sem motivo"})`;
+        return null;
+      }
+      this.stats.answered++;
+      this.stats.lastAnswerAt = new Date().toISOString();
+      return content;
+    } catch (e) {
+      this.stats.failed++;
+      const err = e as Error;
+      this.stats.lastError = (err.name === "TimeoutError" ? `sem resposta em ${Math.round(timeoutMs / 1000)} s` : err.message).slice(0, 200);
+      throw e;
+    }
   }
 
   /** Second opinion on a candidate. Returns null when unavailable, over budget or late. */
@@ -84,7 +105,7 @@ export class Analyst {
             risks: { type: "array", items: { type: "string" } },
           },
         },
-        9_000,
+        20_000,
       );
       if (!text) return null;
       const a = JSON.parse(text) as Assessment;
@@ -109,7 +130,7 @@ export class Analyst {
           required: ["verdict", "note"],
           properties: { verdict: { type: "string", enum: ["copiar", "observar", "evitar"] }, note: { type: "string" } },
         },
-        12_000,
+        25_000,
       );
       if (!text) return null;
       const r = JSON.parse(text) as { verdict: "copiar" | "observar" | "evitar"; note: string };
@@ -127,7 +148,7 @@ export class Analyst {
           "e o resultado líquido. Não esconda perdas, não prometa resultados e use só os dados fornecidos.",
         JSON.stringify(input),
         null,
-        12_000,
+        25_000,
       );
     } catch {
       return null;
