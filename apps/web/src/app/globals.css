@@ -182,3 +182,21 @@ body {
 .tbl th { text-align: left; font-weight: 500; color: var(--color-muted); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; padding: 8px 10px; border-bottom: 1px solid var(--color-line); }
 .tbl td { padding: 10px; border-bottom: 1px solid rgba(34, 40, 52, 0.6); vertical-align: top; }
 input[type="range"] { accent-color: var(--color-electric); }
+
+/* Opções binárias: candles that breathe like a live chart, a price line drawing itself and a scanner sweeping across.
+   Deliberately different from the home AI Core (orbits). Idle = slow and dim; trading = faster; offline = still. */
+.bx-candle { transform-box: fill-box; transform-origin: center; animation: bx-candle 2.6s ease-in-out infinite; }
+.bx-line { stroke-dasharray: 420; stroke-dashoffset: 420; animation: bx-draw 4.2s ease-in-out infinite; }
+.bx-scan { animation: bx-scan 3.4s linear infinite; }
+.bx-dot { transform-box: fill-box; transform-origin: center; animation: bx-dot 1.6s ease-in-out infinite; }
+.bx-idle .bx-candle { animation-duration: 6s; }
+.bx-idle .bx-line { animation-duration: 9s; }
+.bx-idle .bx-scan { animation-duration: 8s; }
+.bx-still .bx-candle, .bx-still .bx-line, .bx-still .bx-scan, .bx-still .bx-dot { animation: none; }
+.bx-still .bx-line { stroke-dashoffset: 0; }
+@keyframes bx-candle { 0%, 100% { transform: scaleY(0.55); } 50% { transform: scaleY(1.12); } }
+@keyframes bx-draw { 0% { stroke-dashoffset: 420; opacity: 1; } 65% { stroke-dashoffset: 0; opacity: 1; } 100% { stroke-dashoffset: 0; opacity: 0; } }
+@keyframes bx-scan { from { transform: translateX(-20px); } to { transform: translateX(260px); } }
+@keyframes bx-dot { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.8); opacity: 0.35; } }
+[data-motion="reduced"] .bx-candle, [data-motion="reduced"] .bx-line, [data-motion="reduced"] .bx-scan { animation-duration: 14s; }
+[data-motion="reduced"] .bx-dot { animation: none; }

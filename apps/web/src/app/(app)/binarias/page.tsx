@@ -4,6 +4,7 @@ import { AutoRefresh } from "@/components/auto-refresh";
 import { Empty, PageHeader, Panel, fmtDateTime, timeAgo } from "@/components/ui";
 import { createSupabaseServer } from "@/lib/supabase/server";
 import { CredentialsForm, PowerForm, SettingsForm, type SettingsView } from "./forms";
+import { BalanceHero } from "./balance-hero";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Opções Binárias · GoStock.IA" };
@@ -47,6 +48,7 @@ export default async function BinaryPage() {
     supabase.from("worker_heartbeats").select("info,last_seen").order("last_seen", { ascending: false }).limit(1).maybeSingle(),
   ]);
   const b = (hb?.info as WorkerInfo | undefined)?.binary;
+  const usdBrl = (hb?.info as WorkerInfo | undefined)?.fx?.usd_brl ?? null;
   const engineOnline = hb?.last_seen ? now - Date.parse(hb.last_seen as string) < 60_000 : false;
   const hasCreds = Boolean(st?.credentials_at);
   const enabled = Boolean(st?.enabled);
@@ -94,12 +96,40 @@ export default async function BinaryPage() {
         </span>
       </PageHeader>
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 mb-4">
-        <Stat
-          label="Saldo na Deriv"
-          value={connected && b?.balance != null ? money(b.balance, cur) : "—"}
-          hint={connected ? `${b?.account_type === "real" ? "conta real" : "conta demo"} ${b?.account_id ?? ""}` : hasCreds ? "conectando…" : "conecte a Deriv"}
-        />
+      {hasCreds && (
+        <BalanceHero
+          mode={connected ? (enabled ? "trading" : "idle") : "still"}
+          balance={connected && b?.balance != null ? money(b.balance, cur) : "—"}
+          brl={connected && b?.balance != null && usdBrl != null && cur === "USD" ? `R$ ${(b.balance * usdBrl).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : null}
+          accountLabel={
+            connected
+              ? `Conta ${b?.account_type === "real" ? "real" : "demo"} ${b?.account_id ?? ""}${b?.balance_at ? ` · atualizado ${timeAgo(b.balance_at, now)}` : ""}`
+              : b?.state === "erro" && b.last_error
+                ? `Deriv: ${b.last_error}`
+                : "Conectando à Deriv…"
+          }
+          status={
+            connected
+              ? enabled
+                ? { text: "OPERANDO", cls: "text-[#1fd17a] border-[#1fd17a]/40" }
+                : { text: "CONECTADA", cls: "text-[#C9F59A] border-[#A8F02E]/50" }
+              : b?.state === "erro"
+                ? { text: "ERRO", cls: "text-[#ff8a95] border-[#ff4d5e]/40" }
+                : { text: "CONECTANDO", cls: "text-muted border-line" }
+          }
+        >
+          <details className="mt-3 group">
+            <summary className="text-[12px] text-muted cursor-pointer list-none inline-flex items-center gap-1 hover:text-ink">
+              <KeyRound size={12} /> Gerenciar conexão
+            </summary>
+            <div className="mt-3 max-w-md">
+              <CredentialsForm connected={hasCreds} tokenHint={(st?.token_hint as string) ?? null} appId={(st?.app_id_hint as string) ?? null} />
+            </div>
+          </details>
+        </BalanceHero>
+      )}
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 mb-4">
         <Stat label="Robô" value={enabled ? "Ligado" : "Desligado"} valueClass={enabled ? "text-[#1fd17a]" : "text-muted"} hint={enabled ? (b?.paused ?? "procurando entrada") : "não abre operações"} />
         <Stat
           label="Hoje"
@@ -117,8 +147,9 @@ export default async function BinaryPage() {
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <div className="space-y-4 lg:col-span-1">
+          {!hasCreds && (
           <Panel title="1 · Conectar a Deriv" icon={KeyRound}>
-            {!hasCreds && (
+            {(
               <ol className="list-decimal pl-5 space-y-1 text-[12px] text-muted mb-3">
                 <li>
                   Entre no painel de desenvolvedor da Deriv (
@@ -134,11 +165,11 @@ export default async function BinaryPage() {
                 <li>Cole os dois aqui com o código 2FA.</li>
               </ol>
             )}
-            <CredentialsForm connected={hasCreds} tokenHint={(st?.token_hint as string) ?? null} appId={(st?.app_id_hint as string) ?? null} />
-            {hasCreds && b?.state === "erro" && b.last_error && <p className="msg-error mt-3">Deriv: {b.last_error}</p>}
+            <CredentialsForm connected={false} tokenHint={null} appId={null} />
           </Panel>
+          )}
 
-          <Panel title="2 · Depositar" icon={Banknote}>
+          <Panel title={hasCreds ? "Depositar" : "2 · Depositar"} icon={Banknote}>
             <div className="space-y-2 text-[13px]">
               <p>
                 O depósito é feito direto na Deriv (site ou app da Deriv → <b>Caixa / Depositar</b>), na conta de <b>Opções</b> {settings.account_type === "real" ? "real" : "demo"}.
@@ -156,7 +187,7 @@ export default async function BinaryPage() {
             </div>
           </Panel>
 
-          <Panel title="3 · Ligar o robô" icon={Bot}>
+          <Panel title={hasCreds ? "Ligar o robô" : "3 · Ligar o robô"} icon={Bot}>
             <PowerForm enabled={enabled} connected={connected} accountType={settings.account_type} />
             {enabled && b?.last_decision && (
               <p className="text-[12px] text-muted mt-3">
