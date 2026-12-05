@@ -452,8 +452,13 @@ export class SmartMoney {
       this.stats.copySells++;
       const { data: tok } = await this.db.from("tokens").select("symbol").eq("mint", tr.mint).maybeSingle();
       void this.onCopySell({ wallet, name: this.copied.get(wallet) ?? null, mint: tr.mint, symbol: (tok?.symbol as string) ?? null, signature, detectedMs, fraction }).catch(() => {});
-      // Shown in the Copy Trader room's live feed.
-      await this.db.from("smart_buys").insert({ wallet, mint: tr.mint, symbol: (tok?.symbol as string) ?? null, sol_spent: tr.sol, signature, at: new Date(detectedMs).toISOString(), side: "sell", fraction });
+      // Shown in the Copy Trader room's live feed (with the token name, fetched if the bot never saw it).
+      let symbol = (tok?.symbol as string) ?? null;
+      if (!symbol && (await this.market.refreshToken(tr.mint).catch(() => false))) {
+        const { data: t2 } = await this.db.from("tokens").select("symbol").eq("mint", tr.mint).maybeSingle();
+        symbol = (t2?.symbol as string) ?? null;
+      }
+      await this.db.from("smart_buys").insert({ wallet, mint: tr.mint, symbol, sol_spent: tr.sol, signature, at: new Date(detectedMs).toISOString(), side: "sell", fraction });
       return;
     }
     if (tr.side !== "buy" || tr.sol < MIN_EARLY_BUY_SOL) return;

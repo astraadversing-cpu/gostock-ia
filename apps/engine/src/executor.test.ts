@@ -42,3 +42,12 @@ test("incoming transfer is a deposit only when we did not sign", () => {
   const own = tx({ signerMe: true, preSol: 0, postSol: 0, pre: [], post: [[USDC_MINT, "25000000"]] });
   assert.equal(isSigner(own, ME), true);
 });
+
+import { isNotMemecoin } from "./titan.ts";
+
+test("copy trading skips staked SOL and stablecoins", () => {
+  assert.equal(isNotMemecoin("Bybit2vBJGhPF52GBdNaQfUJ6ZpThSgHBobjWZpLPb4B", "bbSOL", 62, 57), true);
+  assert.equal(isNotMemecoin("X", "hSOL", 64, 57), true);
+  assert.equal(isNotMemecoin("Y", "USDe", 1.0, 57), true);
+  assert.equal(isNotMemecoin("Z", "SOLCAT", 0.0004, 57), false);
+});

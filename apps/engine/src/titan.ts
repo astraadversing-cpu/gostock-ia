@@ -472,6 +472,8 @@ export class Titan {
       const now = Date.now();
       const f = computeFeatures(t, [], now);
       const reasons = preQuoteVetoes(e.mint, f, portfolio, limits).filter((r) => !r.startsWith("preço mais de"));
+      // Big wallets also move staked SOL and stablecoins (e.g. bbSOL → SOL). That is not a memecoin trade.
+      if (isNotMemecoin(e.mint, (row.symbol as string) ?? null, t.priceUsd, this.wallet?.solUsd ?? null)) reasons.unshift("token de staking ou estável, não é memecoin");
       const stopDistance = initialStopDistance(null);
       const sizeUsd = reasons.length ? 0 : positionSize(portfolio, limits, f.liquidityUsd ?? 0, stopDistance);
       if (!reasons.length && sizeUsd < 1) reasons.push("tamanho de posição abaixo de US$ 1");
@@ -1486,4 +1488,23 @@ function startOfDayBrt() {
   const now = new Date();
   const brt = new Date(now.getTime() - 3 * 3_600_000);
   return new Date(Date.UTC(brt.getUTCFullYear(), brt.getUTCMonth(), brt.getUTCDate()) + 3 * 3_600_000);
+}
+
+/** Liquid-staking SOL tokens and stablecoins that big wallets move around; never copied. */
+const NOT_MEMECOINS = new Set([
+  "Bybit2vBJGhPF52GBdNaQfUJ6ZpThSgHBobjWZpLPb4B", // bbSOL
+  "mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So", // mSOL
+  "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn", // JitoSOL
+  "bSo13r4TkiE4KumL71LsHTPpL2euBYLFx6h9HP3piy1", // bSOL
+  "jupSoLaHXQiZZTSfEWMTRRgpnyFm8f6sZdosWBjx93v", // JupSOL
+  "5oVNBeEEQvYi1cX3ir8Dx5n1P7pdxydbGF2X4TxVusJm", // INF
+  "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", // USDT
+]);
+
+export function isNotMemecoin(mint: string, symbol: string | null, priceUsd: number | null, solUsd: number | null): boolean {
+  if (NOT_MEMECOINS.has(mint)) return true;
+  const sym = (symbol ?? "").toUpperCase();
+  if (priceUsd != null && solUsd != null && solUsd > 0 && /SOL/.test(sym) && priceUsd > 0.8 * solUsd && priceUsd < 2 * solUsd) return true; // other LSTs
+  if (priceUsd != null && priceUsd > 0.95 && priceUsd < 1.05 && /USD|EUR|BRL/.test(sym)) return true; // stablecoins
+  return false;
 }

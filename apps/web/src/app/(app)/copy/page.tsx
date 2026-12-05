@@ -31,7 +31,7 @@ type Pos = {
 /** Net result of a copy: what was realized plus, while open, what the rest is worth now. */
 const result = (p: Pos) => Number(p.realized_pnl_usd ?? 0) + (p.status === "closed" ? 0 : Number(p.last_value_usd ?? p.cost_basis_usd ?? 0) - Number(p.cost_basis_usd ?? 0));
 
-type FeedItem = { at: string; kind: "trader_buy" | "trader_sell" | "copy_buy" | "copy_sell" | "skip"; wallet: string; mint: string; symbol: string | null; text: string; value?: number };
+type FeedItem = { at: string; kind: "trader_buy" | "trader_sell" | "copy_buy" | "copy_sell" | "skip"; wallet: string; mint: string; symbol: string | null; text: string; value?: number; note?: string };
 
 export default async function CopyTraderPage() {
   const supabase = await createSupabaseServer();
@@ -68,15 +68,20 @@ export default async function CopyTraderPage() {
   const live = s?.enabled && s.ws === "open" && (s.copying ?? 0) > 0;
 
   const feed: FeedItem[] = [];
+  const copiedMints = new Set(pos.map((p) => `${p.copied_from}|${p.mint}`));
   for (const t of trades ?? []) {
     const sell = t.side === "sell";
+    const had = copiedMints.has(`${t.wallet}|${t.mint}`);
     feed.push({
+      note: sell && !had ? "O robô não tinha esta moeda: o trader comprou antes de começarmos a copiá-lo." : undefined,
       at: t.at as string,
       kind: sell ? "trader_sell" : "trader_buy",
       wallet: t.wallet as string,
       mint: t.mint as string,
       symbol: (t.symbol as string) ?? null,
-      text: sell ? `vendeu ${t.fraction != null ? `${Math.round(Number(t.fraction) * 100)}% de` : ""}` : `comprou ${Number(t.sol_spent).toFixed(2)} SOL de`,
+      text: sell
+        ? `VENDEU ${t.fraction != null ? `${Math.round(Number(t.fraction) * 100)}% da posição` : ""} (recebeu ${Number(t.sol_spent).toFixed(2)} SOL) em`
+        : `COMPROU ${Number(t.sol_spent).toFixed(2)} SOL de`,
     });
   }
   for (const p of pos) {
@@ -193,6 +198,7 @@ export default async function CopyTraderPage() {
                         {f.kind === "copy_sell" && f.value != null && <span className={`ml-1 font-mono ${tone(f.value)}`}>{usd(f.value, true)}</span>}
                       </p>
                       {robot && f.wallet && <p className="text-[11px] text-muted">copiando {who(f.wallet)}</p>}
+                      {f.note && <p className="text-[11px] text-muted">{f.note}</p>}
                     </div>
                     <span className="text-muted text-[11px] shrink-0">{timeAgo(f.at, now)}</span>
                   </li>
