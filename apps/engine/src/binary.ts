@@ -388,7 +388,7 @@ export class BinaryTrader {
    * and records what it sees (account ids and balances only) plus the migration status.
    */
   private async legacyProbe() {
-    if (!this.creds || Date.now() - this.lastProbe < 600_000) return;
+    if (!this.creds || Date.now() - this.lastProbe < 300_000) return;
     this.lastProbe = Date.now();
     const out: Record<string, unknown> = {};
     try {
@@ -396,7 +396,19 @@ export class BinaryTrader {
     } catch (e) {
       out.migration = `erro: ${(e as Error).message.slice(0, 120)}`;
     }
-    const ids = [...new Set([/^\d+$/.test(this.creds.appId) ? this.creds.appId : null, "1089"].filter(Boolean) as string[])];
+    // Wallet movements as the new API sees them (did the app's Wallet → Options / Options → Wallet transfers land here?).
+    for (const [k, path] of [
+      ["wallets_plain", "/wallet/v1/wallets"],
+      ["tx_main", "/wallet/v1/transactions/main?limit=10"],
+      ["accounts", "/trading/v1/options/accounts"],
+    ] as const) {
+      try {
+        out[k] = await this.rest(path, this.creds);
+      } catch (e) {
+        out[k] = `erro: ${(e as Error).message.slice(0, 160)}`;
+      }
+    }
+    const ids: string[] = [];
     for (const appId of ids) {
       out[`ws_${appId}`] = await new Promise<unknown>((resolve) => {
         let ws: WebSocket;
@@ -437,7 +449,7 @@ export class BinaryTrader {
         };
       });
     }
-    this.info.legacy_probe = JSON.stringify(out).slice(0, 1800);
+    this.info.legacy_probe = JSON.stringify(out).slice(0, 3000);
     this.log("info", "deriv: teste da API clássica", { result: this.info.legacy_probe.slice(0, 400) });
   }
 
