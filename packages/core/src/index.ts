@@ -121,6 +121,8 @@ export interface BinaryInfo {
   last_decision: { at: string; text: string } | null;
   last_error: string | null;
   ai: string | null;
+  /** Options accounts Deriv returned for this token (ids and balances only), to show which one the robot uses. */
+  accounts?: { id: string; type: string; status: string; currency: string; balance: number }[];
 }
 
 export type EngineModule = "market" | "hunter" | "risk" | "execution" | "wallet" | "ai";

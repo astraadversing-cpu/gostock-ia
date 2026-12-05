@@ -18,6 +18,15 @@ const DECISION_EVERY_MS = 180_000;
 /** Pause after a contract settles before looking for the next entry. */
 const COOLDOWN_MS = 60_000;
 
+type AccountRow = { account_id: string; account_type: string; currency: string; balance: number; status: string };
+
+/** Active Options account of the wanted type; when there are several, the one holding the most money. */
+export function pickAccount(accounts: AccountRow[], type: "real" | "demo"): AccountRow | undefined {
+  return accounts
+    .filter((a) => a.account_type === type && a.status === "active")
+    .sort((a, b) => Number(b.balance) - Number(a.balance))[0];
+}
+
 export class BinaryTrader {
   info: BinaryInfo = {
     state: "sem_credenciais",
@@ -48,6 +57,8 @@ export class BinaryTrader {
   private connecting = false;
   private aiReady = false;
   private lastPauseAlert: string | null = null;
+  private lastRestBalanceAt = 0;
+  private creds: { appId: string; token: string } | null = null;
 
   constructor(
     private readonly db: SupabaseClient,
@@ -69,12 +80,14 @@ export class BinaryTrader {
       this.info.paused = null;
       return;
     }
+    this.creds = creds;
     const key = `${creds.appId}|${creds.token.slice(-6)}|${s.account_type}`;
     if (this.wsKey !== key || !this.ws || this.ws.readyState > 1) {
       if (!this.connecting) await this.connect(creds, s.account_type, key);
     }
     await this.refreshDay(s.user_id);
     if (this.info.state !== "conectado") return;
+    await this.refreshBalanceRest(s.account_type);
     await this.recoverOpen(s.user_id);
     if (s.enabled) await this.maybeTrade(s);
     else this.info.paused = null;
@@ -130,7 +143,8 @@ export class BinaryTrader {
         balance: number;
         status: string;
       }[];
-      const acc = (accounts ?? []).find((a) => a.account_type === type && a.status === "active");
+      this.info.accounts = (accounts ?? []).map((a) => ({ id: a.account_id, type: a.account_type, status: a.status, currency: a.currency, balance: Number(a.balance) }));
+      const acc = pickAccount(accounts ?? [], type);
       if (!acc) throw new Error(type === "real" ? "nenhuma conta REAL de opções ativa na Deriv" : "nenhuma conta DEMO de opções na Deriv");
       this.info.account_id = acc.account_id;
       this.info.account_type = type;
@@ -143,8 +157,9 @@ export class BinaryTrader {
       this.wsKey = key;
       this.info.state = "conectado";
       this.info.last_error = null;
-      // Live balance (deposits show up on their own).
-      void this.send({ balance: 1, subscribe: 1 }).catch(() => {});
+      // Live balance (deposits show up on their own). A REST read every minute covers a silent stream.
+      this.lastRestBalanceAt = Date.now();
+      void this.send({ balance: 1, subscribe: 1 }).catch((e) => this.log("warn", "deriv: saldo ao vivo indisponível", { error: (e as Error).message }));
       // Re-follow contracts that were open before a reconnect.
       for (const cid of this.watching.keys()) void this.follow(cid).catch(() => {});
       this.log("info", "deriv conectada", { account: acc.account_id, type });
@@ -236,6 +251,31 @@ export class BinaryTrader {
     clearTimeout(p.timer);
     if (m.error) p.reject(new Error(`Deriv: ${m.error.message ?? m.error.code ?? "erro"}`));
     else p.resolve(m);
+  }
+
+  /**
+   * Every minute: re-read the accounts over REST. Keeps the balance right even if the stream is silent, and moves the robot
+   * to the account that actually holds the money (e.g. the owner funded another Options account of the same type).
+   */
+  private async refreshBalanceRest(type: "real" | "demo") {
+    if (!this.creds || Date.now() - this.lastRestBalanceAt < 60_000) return;
+    this.lastRestBalanceAt = Date.now();
+    try {
+      const accounts = (await this.rest("/trading/v1/options/accounts", this.creds)) as AccountRow[];
+      this.info.accounts = (accounts ?? []).map((a) => ({ id: a.account_id, type: a.account_type, status: a.status, currency: a.currency, balance: Number(a.balance) }));
+      const cur = (accounts ?? []).find((a) => a.account_id === this.info.account_id);
+      if (cur) {
+        this.info.balance = Number(cur.balance);
+        this.info.balance_at = new Date().toISOString();
+      }
+      const best = pickAccount(accounts ?? [], type);
+      if (best && best.account_id !== this.info.account_id && this.info.open === 0 && this.watching.size === 0) {
+        this.log("info", "deriv: trocando para a conta com saldo", { from: this.info.account_id, to: best.account_id });
+        this.wsKey = null; // next tick reconnects to the funded account
+      }
+    } catch (e) {
+      this.log("warn", "deriv: falha ao ler contas", { error: (e as Error).message });
+    }
   }
 
   // ---------- day state ----------
