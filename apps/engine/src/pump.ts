@@ -13,6 +13,7 @@ import {
   effectiveRisk,
   evaluatePumpExit,
   planPumpEntry,
+  pumpProfitCapUsd,
   pumpProfitTargetUsd,
   riskFromRugcheck,
   type LiveSetup,
@@ -90,6 +91,7 @@ export class PumpRoom {
       last_cycle_at: this.lastCycleAt,
       study_at: this.study?.at ?? null,
       target_usd: pumpProfitTargetUsd(this.usdBrl),
+      cap_usd: pumpProfitCapUsd(this.usdBrl),
       blocked: this.blocked,
       ai: this.ai.enabled ? this.ai.model : this.ai.disabledReason,
       thought: this.thought,
@@ -280,7 +282,7 @@ export class PumpRoom {
     const target = pl?.targetUsd ?? maxTarget;
     if (!reasons.length && pl && rt) {
       aiView = await this.ai.assess({
-        contexto: `Sala Pump: memecoin com pool já crescendo forte. Plano: comprar US$ ${pl.sizeUsd.toFixed(2)} e vender tudo ao lucrar US$ ${target.toFixed(2)} líquidos (meta proporcional ao saldo); stop -20%; no máximo 90 min. ` +
+        contexto: `Sala Pump: memecoin com pool já crescendo forte. Plano: comprar US$ ${pl.sizeUsd.toFixed(2)} com meta de +US$ ${target.toFixed(2)} (R$ 5) líquidos, garantida ao ser atingida, e venda total em +US$ ${pumpProfitCapUsd(this.usdBrl).toFixed(2)} (R$ 10); stop -20%; no máximo 90 min. ` +
           "O estudo do histórico de 72 h (snapshots de 1 min) diz com que frequência setups iguais atingiram a alta necessária antes do stop. Seja cético: diga contra se os números parecerem pump artificial, distribuição ou exaustão.",
         token: x.symbol,
         nome: x.name,
@@ -422,7 +424,7 @@ export class PumpRoom {
     await this.db.from("pump_orders").update({ status: "finalized", position_id: pos?.id ?? null, actual_out: fill.outputReceived.toString(), fee_sol: -fill.solDelta, fee_usd: feeUsd, finalized_at: new Date().toISOString() }).eq("id", order.id);
     this.enteredToday++;
     this.openCount++;
-    await this.alert("success", "BUY_EXECUTED", "COMPRA EXECUTADA", `${sym}: US$ ${spent.toFixed(2)} da carteira da sala, confirmada on-chain. Vende tudo ao lucrar +US$ ${plan.target.toFixed(2)} líquidos. ${plan.reason}.`, { mint: plan.mint, size_usd: spent, signature: fill.signature });
+    await this.alert("success", "BUY_EXECUTED", "COMPRA EXECUTADA", `${sym}: US$ ${spent.toFixed(2)} da carteira da sala, confirmada on-chain. Meta: +US$ ${plan.target.toFixed(2)} (R$ 5) garantidos ao atingir; vende tudo em +R$ 10. ${plan.reason}.`, { mint: plan.mint, size_usd: spent, signature: fill.signature });
     this.log("info", "sala pump: compra executada", { symbol: sym, spent, signature: fill.signature });
   }
 
@@ -451,10 +453,11 @@ export class PumpRoom {
       const peak = Math.max(Number(p.peak_value_usd ?? 0), value);
       await this.db.from("pump_positions").update({ last_value_usd: value, peak_value_usd: peak, last_check_at: new Date().toISOString() }).eq("id", id);
       const d = evaluatePumpExit(
-        { costBasisUsd: Number(p.cost_basis_usd), realizedUsd: Number(p.realized_pnl_usd ?? 0), openedAt: p.opened_at as string },
+        { costBasisUsd: Number(p.cost_basis_usd), peakValueUsd: peak, realizedUsd: Number(p.realized_pnl_usd ?? 0), openedAt: p.opened_at as string },
         value,
         now,
-        p.target_usd != null ? Number(p.target_usd) : pumpProfitTargetUsd(this.usdBrl),
+        pumpProfitTargetUsd(this.usdBrl),
+        pumpProfitCapUsd(this.usdBrl),
       );
       if (d.action === "exit") await this.sell({ ...p, last_value_usd: value }, d.reason);
     }

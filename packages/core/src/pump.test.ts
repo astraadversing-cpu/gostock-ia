@@ -5,6 +5,7 @@ import {
   evaluatePumpExit,
   hitChance,
   planPumpEntry,
+  pumpProfitCapUsd,
   pumpProfitTargetUsd,
   requiredMove,
   wilsonLower,
@@ -84,32 +85,32 @@ test("required move: US$ 3 on US$ 40 with 3% round trip ≈ 10.75%", () => {
   assert.ok(Math.abs(requiredMove(3, 40, 0.03) - 0.1075) < 1e-9);
 });
 
-test("plan: target proportional to the balance, capped at R$ 15", () => {
-  const rich = planPumpEntry({ study: STUDY, group: "B", equityUsd: 300, freeUsd: 300, maxTargetUsd: 2.73, roundTrip: 0.03 });
-  assert.ok(rich.plan, rich.reason ?? "");
-  assert.equal(rich.plan!.targetUsd, 2.73); // full R$ 15 with a big balance
-  assert.ok(rich.plan!.chance.lower >= 0.55 && rich.plan!.evUsd > 0);
-  const tiny = planPumpEntry({ study: STUDY, group: "B", equityUsd: 7.88, freeUsd: 7.88, maxTargetUsd: 2.64, roundTrip: 0.03 });
-  assert.ok(tiny.plan, tiny.reason ?? "");
-  assert.equal(tiny.plan!.sizeUsd, 7.88); // small room: one trade with the free balance
-  assert.ok(tiny.plan!.targetUsd < 1 && tiny.plan!.targetUsd >= 0.39, String(tiny.plan!.targetUsd));
-  assert.ok(tiny.plan!.chance.lower >= 0.55);
-  const broke = planPumpEntry({ study: STUDY, group: "B", equityUsd: 4, freeUsd: 4, maxTargetUsd: 2.64, roundTrip: 0.03 });
+test("plan: fixed R$ 5 target; enters only when the balance makes it likely", () => {
+  const ok = planPumpEntry({ study: STUDY, group: "B", equityUsd: 60, freeUsd: 60, maxTargetUsd: 0.88, roundTrip: 0.03 });
+  assert.ok(ok.plan, ok.reason ?? "");
+  assert.equal(ok.plan!.targetUsd, 0.88);
+  assert.ok(ok.plan!.chance.lower >= 0.55 && ok.plan!.evUsd > 0);
+  const tiny = planPumpEntry({ study: STUDY, group: "B", equityUsd: 7.88, freeUsd: 7.88, maxTargetUsd: 0.88, roundTrip: 0.03 });
+  assert.equal(tiny.plan, null);
+  assert.match(tiny.reason!, /^melhor chance/);
+  const broke = planPumpEntry({ study: STUDY, group: "B", equityUsd: 4, freeUsd: 4, maxTargetUsd: 0.88, roundTrip: 0.03 });
   assert.match(broke.reason!, /^saldo livre abaixo/);
-  const small = planPumpEntry({ study: { ...STUDY, groups: [{ ...STUDY.groups[1]!, mints: 5 }] }, group: "B", equityUsd: 500, freeUsd: 500, maxTargetUsd: 3, roundTrip: 0.03 });
+  const small = planPumpEntry({ study: { ...STUDY, groups: [{ ...STUDY.groups[1]!, mints: 5 }] }, group: "B", equityUsd: 500, freeUsd: 500, maxTargetUsd: 0.88, roundTrip: 0.03 });
   assert.match(small.reason!, /^estudo ainda pequeno/);
 });
 
-test("R$ 15 target in dollars follows the quote", () => {
-  assert.equal(pumpProfitTargetUsd(5), 3);
-  assert.equal(pumpProfitTargetUsd(5.5), 2.73);
-  assert.equal(pumpProfitTargetUsd(null), 3);
+test("R$ 5 / R$ 10 in dollars follow the quote", () => {
+  assert.equal(pumpProfitTargetUsd(5), 1);
+  assert.equal(pumpProfitCapUsd(5), 2);
+  assert.equal(pumpProfitTargetUsd(null), 0.89);
 });
 
-test("exits: US$ target net of fees first, stop −20%, 90 minutes", () => {
-  const p = { costBasisUsd: 40, realizedUsd: -0.03, openedAt: new Date(NOW - 10 * 60_000).toISOString() };
-  assert.match(evaluatePumpExit(p, 43.1, NOW, 3).reason ?? "", /^meta de lucro: \+US\$ 3\.02/);
-  assert.equal(evaluatePumpExit(p, 43.05, NOW, 3).action, "hold");
-  assert.match(evaluatePumpExit(p, 31.9, NOW, 3).reason ?? "", /^stop/);
-  assert.match(evaluatePumpExit({ ...p, openedAt: new Date(NOW - 91 * 60_000).toISOString() }, 41, NOW, 3).reason ?? "", /^tempo máximo de 90 min/);
+test("exits: R$ 10 cap, R$ 5 guaranteed once reached, stop −20%, 90 minutes", () => {
+  const p = { costBasisUsd: 10, peakValueUsd: 10, realizedUsd: -0.03, openedAt: new Date(NOW - 10 * 60_000).toISOString() };
+  assert.match(evaluatePumpExit(p, 12.1, NOW, 1, 2).reason ?? "", /^meta de R\$ 10: \+US\$ 2\.02/);
+  assert.equal(evaluatePumpExit(p, 11.5, NOW, 1, 2).action, "hold");
+  assert.match(evaluatePumpExit({ ...p, peakValueUsd: 11.5 }, 11.05, NOW, 1, 2).reason ?? "", /^lucro de R\$ 5 garantido/);
+  assert.equal(evaluatePumpExit({ ...p, peakValueUsd: 10.9 }, 10.5, NOW, 1, 2).action, "hold");
+  assert.match(evaluatePumpExit(p, 7.9, NOW, 1, 2).reason ?? "", /^stop/);
+  assert.match(evaluatePumpExit({ ...p, openedAt: new Date(NOW - 91 * 60_000).toISOString() }, 10.3, NOW, 1, 2).reason ?? "", /^tempo máximo de 90 min/);
 });

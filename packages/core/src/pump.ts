@@ -24,8 +24,8 @@ export const PUMP_RULES = {
   minStudyMints: 20,
   /** Sizes tried, smallest first: share of the room's equity. A bigger size needs a smaller move for US$ 3. */
   sizeFractions: [0.2, 0.3, 0.4],
-  /** Profit targets tried, as a share of the size (largest first, capped at R$ 15). */
-  targetPcts: [0.3, 0.25, 0.2, 0.15, 0.12, 0.1, 0.08, 0.06, 0.05],
+  /** Extra profit targets tried, as a share of the size. Empty: the target is the fixed R$ 5 (owner rule). */
+  targetPcts: [] as number[],
   /** Never aim below this: smaller would be eaten by fees. */
   minTargetPct: 0.05,
   minTargetUsd: 0.2,
@@ -45,9 +45,10 @@ export const PUMP_RULES = {
 
 /** Exits match the study: target first, stop −20%, 90 minutes. */
 export const PUMP_EXIT = {
-  /** Owner rule: profit target proportional to the balance, at most R$ 15 net → sell everything, next coin. */
-  profitTargetBrl: 15,
-  profitTargetUsdFallback: 3,
+  /** Owner rule (dez/2026), both rooms: +R$ 5 net is the target and is guaranteed once reached; sells all at +R$ 10. */
+  profitTargetBrl: 5,
+  profitCapBrl: 10,
+  profitTargetUsdFallback: 0.89,
   sellFeeUsd: 0.05,
   stopLoss: -0.2,
   maxHoldMin: 90,
@@ -246,6 +247,8 @@ export function pumpProfitTargetUsd(usdBrl: number | null, x = PUMP_EXIT): numbe
 
 export interface PumpOpen {
   costBasisUsd: number;
+  /** Highest sell value seen (for the R$ 5 guarantee). */
+  peakValueUsd: number;
   /** Already booked on the position (the buy's network fee comes in negative). */
   realizedUsd: number;
   openedAt: string;
@@ -253,13 +256,21 @@ export interface PumpOpen {
 
 export type PumpExit = { action: "hold"; reason: null } | { action: "exit"; reason: string };
 
-export function evaluatePumpExit(p: PumpOpen, valueUsd: number, now: number, targetUsd: number = PUMP_EXIT.profitTargetUsdFallback, x = PUMP_EXIT): PumpExit {
+/** R$ 10 cap in dollars at the current quote. */
+export function pumpProfitCapUsd(usdBrl: number | null, x = PUMP_EXIT): number {
+  return Math.round((x.profitCapBrl / (usdBrl != null && usdBrl > 0 ? usdBrl : x.profitTargetBrl / x.profitTargetUsdFallback)) * 100) / 100;
+}
+
+/** `targetUsd` = R$ 5 floor, `capUsd` = R$ 10, both in dollars. */
+export function evaluatePumpExit(p: PumpOpen, valueUsd: number, now: number, targetUsd: number = PUMP_EXIT.profitTargetUsdFallback, capUsd: number = targetUsd * 2, x = PUMP_EXIT): PumpExit {
   const basis = p.costBasisUsd;
   if (!(basis > 0)) return { action: "exit", reason: "posição sem custo registrado" };
   const ret = valueUsd / basis - 1;
   const pct = (v: number) => `${v >= 0 ? "+" : ""}${Math.round(v * 100)}%`;
   const netGain = valueUsd - basis + p.realizedUsd - x.sellFeeUsd;
-  if (netGain >= targetUsd) return { action: "exit", reason: `meta de lucro: +US$ ${netGain.toFixed(2)} líquido (${pct(ret)})` };
+  const netPeak = Math.max(p.peakValueUsd, valueUsd) - basis + p.realizedUsd - x.sellFeeUsd;
+  if (netGain >= capUsd) return { action: "exit", reason: `meta de R$ ${x.profitCapBrl}: +US$ ${netGain.toFixed(2)} líquido (${pct(ret)})` };
+  if (netPeak >= targetUsd && netGain <= targetUsd) return { action: "exit", reason: `lucro de R$ ${x.profitTargetBrl} garantido: +US$ ${netGain.toFixed(2)} líquido (${pct(ret)})` };
   if (ret <= x.stopLoss) return { action: "exit", reason: `stop: ${pct(ret)}` };
   const ageMin = (now - Date.parse(p.openedAt)) / 60_000;
   if (ageMin >= x.maxHoldMin) return { action: "exit", reason: `tempo máximo de ${x.maxHoldMin} min (${pct(ret)})` };
@@ -288,8 +299,9 @@ export interface PumpInfo {
   last_cycle_at: string | null;
   /** Study behind every entry. */
   study_at: string | null;
-  /** Ceiling of the profit target (R$ 15 in dollars); each trade's own target is proportional to its size. */
+  /** Profit target R$ 5 in dollars (guaranteed once reached); sells everything at cap_usd (R$ 10). */
   target_usd: number;
+  cap_usd?: number;
   /** Why new entries are on hold while the robot is on (null = free to trade). */
   blocked: string | null;
   ai: string | null;

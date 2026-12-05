@@ -300,10 +300,30 @@ export const COPY_MAX_HOLD_H = 6;
 export const COPY_TRAIL = 0.3;
 
 /**
- * Owner rule (dez/2026): once a trade is up this much net (fees included) on what was invested, sell it all
- * and look for the next token. Replaced the fixed US$ 2 target, which small positions almost never reached.
+ * Owner rule (dez/2026), both rooms: profit target in REAIS per trade, net of fees.
+ * Once the trade is up R$ 5, those R$ 5 are guaranteed (it sells if it falls back to +R$ 5);
+ * if it keeps going it sells everything at +R$ 10 and looks for the next token.
+ * Replaced the +60% target (and, before it, the fixed US$ 2).
  */
-export const TAKE_PROFIT_PCT = 0.6;
+export const BRL_TARGET = { floorBrl: 5, capBrl: 10, fallbackUsdBrl: 5.6, sellFeeUsd: 0.03 };
+
+export interface UsdTargets {
+  floorUsd: number;
+  capUsd: number;
+}
+
+/** R$ 5 / R$ 10 in dollars at the current quote (fallback quote when it is missing). */
+export function brlTargetsUsd(usdBrl: number | null | undefined, t = BRL_TARGET): UsdTargets {
+  const r = usdBrl != null && usdBrl > 0 ? usdBrl : t.fallbackUsdBrl;
+  return { floorUsd: Math.round((t.floorBrl / r) * 100) / 100, capUsd: Math.round((t.capBrl / r) * 100) / 100 };
+}
+
+/** Exit reason for the R$ 5 / R$ 10 rule, or null to keep holding. `netNow`/`netPeak` are US$ net of fees. */
+export function brlTargetExit(netNow: number, netPeak: number, x: UsdTargets, t = BRL_TARGET): string | null {
+  if (netNow >= x.capUsd) return `meta de R$ ${t.capBrl} atingida: +US$ ${netNow.toFixed(2)} líquido`;
+  if (netPeak >= x.floorUsd && netNow <= x.floorUsd) return `lucro de R$ ${t.floorBrl} garantido: +US$ ${netNow.toFixed(2)} líquido (topo foi +US$ ${netPeak.toFixed(2)})`;
+  return null;
+}
 
 export type ExitDecision =
   | { action: "hold"; stopRet: number }
@@ -311,7 +331,7 @@ export type ExitDecision =
   | { action: "exit"; reason: string; stopRet: number };
 
 /** Exit rules in priority order. valueUsd = Jupiter sell quote for the remaining quantity. */
-export function evaluateExit(pos: OpenPosition, valueUsd: number, t: TokenState, now: number): ExitDecision {
+export function evaluateExit(pos: OpenPosition, valueUsd: number, t: TokenState, now: number, targets: UsdTargets = brlTargetsUsd(null)): ExitDecision {
   const ret = valueUsd / pos.costBasisUsd - 1;
   const peakRet = Math.max(pos.peakValueUsd, valueUsd) / pos.costBasisUsd - 1;
   const trailing = peakRet >= 0.2;
@@ -321,7 +341,9 @@ export function evaluateExit(pos: OpenPosition, valueUsd: number, t: TokenState,
   if (t.riskLevel === "danger" && pos.entryRiskLevel !== "danger") return { action: "exit", reason: "RugCheck passou a apontar risco crítico", stopRet };
   if (t.liquidityUsd != null && t.liquidityUsd < 0.8 * pos.entryLiquidityUsd) return { action: "exit", reason: "liquidez caiu mais de 20% desde a entrada", stopRet };
   const invested = pos.entryCostUsd && pos.entryCostUsd > 0 ? pos.entryCostUsd : pos.costBasisUsd;
-  const netProfit = (pos.realizedUsd ?? 0) + valueUsd - pos.costBasisUsd;
+  const netProfit = (pos.realizedUsd ?? 0) + valueUsd - pos.costBasisUsd - BRL_TARGET.sellFeeUsd;
+  const netPeak = (pos.realizedUsd ?? 0) + Math.max(pos.peakValueUsd, valueUsd) - pos.costBasisUsd - BRL_TARGET.sellFeeUsd;
+  const brlExit = brlTargetExit(netProfit, netPeak, targets);
   // Unlocked LP (copies included): small and fast — the creator can pull the pool at any time.
   if (pos.lpUnlocked && invested > 0) {
     if (netProfit / invested >= FLASH_EXIT.takeProfitPct) {
@@ -334,10 +356,8 @@ export function evaluateExit(pos: OpenPosition, valueUsd: number, t: TokenState,
   // Copy trades: the trader decides when to take profit (we sell when they sell). We only keep the
   // protective exits: risk/liquidity above, the initial stop, and a wide trailing (30% off the peak).
   if (pos.copied) {
-    // Owner rule (dez/2026): copies also take the +60% target and leave after 6 h, without waiting for the trader.
-    if (invested > 0 && netProfit / invested >= TAKE_PROFIT_PCT) {
-      return { action: "exit", reason: `cópia: lucro-alvo atingido +${Math.round((netProfit / invested) * 100)}% (+US$ ${netProfit.toFixed(2)})`, stopRet };
-    }
+    // Owner rule (dez/2026): copies also take the R$ 5 / R$ 10 target and leave after 6 h, without waiting for the trader.
+    if (brlExit) return { action: "exit", reason: `cópia: ${brlExit}`, stopRet };
     if ((now - Date.parse(pos.openedAt)) / 3_600_000 >= COPY_MAX_HOLD_H) {
       return { action: "exit", reason: `cópia: tempo máximo de ${COPY_MAX_HOLD_H} h (${netProfit >= 0 ? "+" : "−"}US$ ${Math.abs(netProfit).toFixed(2)})`, stopRet };
     }
@@ -345,9 +365,7 @@ export function evaluateExit(pos: OpenPosition, valueUsd: number, t: TokenState,
     if (ret <= copyStop) return { action: "exit", reason: trailing ? "cópia: proteção de lucro (caiu 30% do pico)" : "cópia: stop inicial atingido", stopRet: copyStop };
     return { action: "hold", stopRet: copyStop };
   }
-  if (invested > 0 && netProfit / invested >= TAKE_PROFIT_PCT) {
-    return { action: "exit", reason: `lucro-alvo atingido: +${Math.round((netProfit / invested) * 100)}% (+US$ ${netProfit.toFixed(2)}, meta +${Math.round(TAKE_PROFIT_PCT * 100)}%)`, stopRet };
-  }
+  if (brlExit) return { action: "exit", reason: brlExit, stopRet };
   if (ret <= stopRet) return { action: "exit", reason: trailing ? "trailing stop atingido" : "stop inicial atingido", stopRet };
 
   if (pos.partials === 0 && ret >= 0.4) return { action: "partial", fraction: 1 / 3, reason: "realização parcial em +40%", stopRet };

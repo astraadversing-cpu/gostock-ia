@@ -15,6 +15,7 @@ import {
   STRONG_SCORE,
   FULL_SIZE_SCORE,
   convictionMultiplier,
+  brlTargetsUsd,
   effectiveRisk,
   inCooldown,
   EXIT_COOLDOWN,
@@ -98,6 +99,8 @@ export class Titan {
   /** Smart-money context (information only) and a direct price lookup for untracked tokens. */
   smartBuyers: ((minutes: number) => Promise<Map<string, number>>) | null = null;
   priceFallback: ((mints: string[]) => Promise<Map<string, number>>) | null = null;
+  /** USD-BRL quote set by the engine (for the R$ 5 / R$ 10 profit target). */
+  usdBrl: number | null = null;
   /** Rendimento: frees USDC from the interest vault before a buy (null = no vault). */
   ensureLiquid: ((usd: number, why: string) => Promise<boolean>) | null = null;
 
@@ -615,7 +618,7 @@ export class Titan {
         lpUnlocked: Boolean(p.entry_lp_unlocked),
         copied: Boolean(p.copied_from),
       };
-      const d = evaluateExit(open, value, t, now);
+      const d = evaluateExit(open, value, t, now, brlTargetsUsd(this.usdBrl));
       await this.db
         .from("positions")
         .update({

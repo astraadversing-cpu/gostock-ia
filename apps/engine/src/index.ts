@@ -251,6 +251,7 @@ async function refreshFx() {
         fx.usd_brl = v;
         fx.at = new Date().toISOString();
         if (pump) pump.usdBrl = v;
+        if (titan) titan.usdBrl = v;
         fx.source = `${name} (USD-BRL) · Jupiter (SOL)`;
         break;
       }
