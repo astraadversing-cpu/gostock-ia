@@ -21,9 +21,9 @@ export class Jupiter {
     this.source = new Source("jupiter", 1_100, 8_000, { "x-api-key": apiKey });
   }
 
-  async quote(inputMint: string, outputMint: string, amountAtomic: string): Promise<Quote> {
+  async quote(inputMint: string, outputMint: string, amountAtomic: string, priority = false): Promise<Quote> {
     const url = `${BASE}?inputMint=${inputMint}&outputMint=${outputMint}&amount=${amountAtomic}`;
-    const body = (await this.source.getJson(url, 1)) as Record<string, unknown>;
+    const body = (await this.source.getJson(url, 1, priority)) as Record<string, unknown>;
     const out = body?.outAmount;
     if (typeof out !== "string" || !/^\d+$/.test(out) || out === "0") {
       const code = body?.errorCode ?? body?.error ?? "sem outAmount";
@@ -47,10 +47,11 @@ export class Jupiter {
     amountAtomic: string,
     taker: string,
     maxPriorityLamports?: number,
+    priority = false,
   ): Promise<Quote & { transaction: string; requestId: string; feeLamports: { priority: number | null; signature: number | null; rent: number | null } }> {
     let url = `${BASE}?inputMint=${inputMint}&outputMint=${outputMint}&amount=${amountAtomic}&taker=${taker}`;
     if (maxPriorityLamports != null) url += `&priorityFeeLamports=${Math.round(maxPriorityLamports)}&broadcastFeeType=maxCap`;
-    const body = (await this.source.getJson(url, 1)) as Record<string, unknown>;
+    const body = (await this.source.getJson(url, 1, priority)) as Record<string, unknown>;
     if (typeof body?.transaction !== "string" || !body.transaction || typeof body.requestId !== "string") {
       const code = body?.errorMessage ?? body?.error ?? body?.errorCode ?? "sem transação";
       throw new Error(`ordem recusada pela Jupiter (${String(code)})`);
@@ -71,8 +72,8 @@ export class Jupiter {
   }
 
   /** Submits the signed transaction. Jupiter lands it and reports the result. */
-  async execute(signedTransaction: string, requestId: string) {
-    const body = (await this.source.postJson(`${BASE.replace(/order$/, "execute")}`, { signedTransaction, requestId }, 1, 60_000)) as Record<string, unknown>;
+  async execute(signedTransaction: string, requestId: string, priority = false) {
+    const body = (await this.source.postJson(`${BASE.replace(/order$/, "execute")}`, { signedTransaction, requestId }, 1, 60_000, priority)) as Record<string, unknown>;
     return {
       status: body?.status === "Success" ? ("Success" as const) : ("Failed" as const),
       signature: typeof body?.signature === "string" ? body.signature : null,
@@ -84,20 +85,20 @@ export class Jupiter {
   }
 
   /** USD (USDC) → token: returns token atomic amount. */
-  async buyQuote(mint: string, usd: number) {
-    return this.quote(USDC_MINT, mint, String(Math.round(usd * 1e6)));
+  async buyQuote(mint: string, usd: number, priority = false) {
+    return this.quote(USDC_MINT, mint, String(Math.round(usd * 1e6)), priority);
   }
 
   /** token atomic amount → USD value it would sell for now. */
-  async sellValueUsd(mint: string, tokenAtomic: string): Promise<{ usd: number; quote: Quote }> {
-    const q = await this.quote(mint, USDC_MINT, tokenAtomic);
+  async sellValueUsd(mint: string, tokenAtomic: string, priority = false): Promise<{ usd: number; quote: Quote }> {
+    const q = await this.quote(mint, USDC_MINT, tokenAtomic, priority);
     return { usd: Number(q.outAmount) / 1e6, quote: q };
   }
 
   /** Buy then sell the same amount: real round-trip cost at this size, no decimals needed. */
-  async roundTrip(mint: string, usd: number): Promise<{ cost: number; tokenAtomic: string; buy: Quote; sellUsd: number }> {
-    const buy = await this.buyQuote(mint, usd);
-    const { usd: sellUsd } = await this.sellValueUsd(mint, buy.outAmount);
+  async roundTrip(mint: string, usd: number, priority = false): Promise<{ cost: number; tokenAtomic: string; buy: Quote; sellUsd: number }> {
+    const buy = await this.buyQuote(mint, usd, priority);
+    const { usd: sellUsd } = await this.sellValueUsd(mint, buy.outAmount, priority);
     return { cost: 1 - sellUsd / usd, tokenAtomic: buy.outAmount, buy, sellUsd };
   }
 }

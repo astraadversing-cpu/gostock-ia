@@ -48,7 +48,7 @@ export class Executor {
     outputMint: string,
     amountAtomic: string,
     onSubmitted: (signature: string | null, meta: Record<string, unknown>) => Promise<void>,
-    opts: { urgent?: boolean } = {},
+    opts: { urgent?: boolean; priority?: boolean } = {},
   ): Promise<SwapFill> {
     const empty: SwapFill = { ok: false, signature: null, inputSpent: 0n, outputReceived: 0n, outputDecimals: null, solDelta: 0, error: null, landed: false };
     const kp = this.wallet.signer();
@@ -57,7 +57,9 @@ export class Executor {
     try {
       // Owner rule (dez/2026): fees eat small positions. Routine swaps cap priority fee + tips;
       // urgent exits (stops, emergencies) keep Jupiter's automatic fee so they land fast.
-      const order = await this.jupiter.order(inputMint, outputMint, amountAtomic, owner, opts.urgent ? undefined : MAX_ROUTINE_PRIORITY_LAMPORTS);
+      // Copy trades and urgent exits jump the Jupiter queue (free plan: 1 request/second shared by the whole bot).
+      const jump = Boolean(opts.urgent || opts.priority);
+      const order = await this.jupiter.order(inputMint, outputMint, amountAtomic, owner, opts.urgent ? undefined : MAX_ROUTINE_PRIORITY_LAMPORTS, jump);
       const tx = VersionedTransaction.deserialize(Buffer.from(order.transaction, "base64"));
       tx.sign([kp]);
       const feePayerIsUs = tx.message.staticAccountKeys[0]?.toBase58() === owner;
@@ -66,7 +68,7 @@ export class Executor {
 
       let exec: Awaited<ReturnType<Jupiter["execute"]>> | null = null;
       try {
-        exec = await this.jupiter.execute(Buffer.from(tx.serialize()).toString("base64"), order.requestId);
+        exec = await this.jupiter.execute(Buffer.from(tx.serialize()).toString("base64"), order.requestId, jump);
       } catch (e) {
         empty.error = `execute: ${(e as Error).message}`;
       }

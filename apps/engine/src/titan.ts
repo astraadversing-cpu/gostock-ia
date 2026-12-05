@@ -478,7 +478,7 @@ export class Titan {
       let rt: Awaited<ReturnType<Jupiter["roundTrip"]>> | null = null;
       if (!reasons.length) {
         try {
-          rt = await this.jupiter.roundTrip(e.mint, sizeUsd);
+          rt = await this.jupiter.roundTrip(e.mint, sizeUsd, true);
           reasons.push(...postQuoteVetoes(rt.cost, limits));
         } catch (err) {
           reasons.push(`Jupiter: ${(err as Error).message}`);
@@ -899,9 +899,15 @@ export class Titan {
     this.executing++;
     let fill: SwapFill;
     try {
-      fill = await this.exec!.swap(USDC_MINT, plan.mint, String(Math.round(plan.sizeUsd * 1e6)), async (sig, meta) => {
-        await this.db.from("orders").update({ status: "submitted", signature: sig, quote: { ...meta, plan }, attempts: 1 }).eq("id", orderId);
-      });
+      fill = await this.exec!.swap(
+        USDC_MINT,
+        plan.mint,
+        String(Math.round(plan.sizeUsd * 1e6)),
+        async (sig, meta) => {
+          await this.db.from("orders").update({ status: "submitted", signature: sig, quote: { ...meta, plan }, attempts: 1 }).eq("id", orderId);
+        },
+        { priority: Boolean(plan.copiedFrom) },
+      );
     } finally {
       this.executing--;
     }
@@ -1111,7 +1117,7 @@ export class Titan {
         async (sig, meta) => {
           await this.db.from("orders").update({ status: "submitted", signature: sig, quote: meta, attempts: 1 }).eq("id", order.id);
         },
-        { urgent: isUrgentExit(reason) },
+        { urgent: isUrgentExit(reason), priority: Boolean(p.copied_from) && reason.startsWith("cópia") },
       );
       await this.settleFees(fill, order.id as string);
       const feeUsd = this.feeUsd(fill);

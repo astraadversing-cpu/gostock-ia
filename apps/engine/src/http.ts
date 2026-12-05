@@ -10,6 +10,8 @@ export interface SourceStats {
 export class Source {
   private nextAt = 0;
   private queue: Promise<void> = Promise.resolve();
+  private prioQueue: Promise<void> = Promise.resolve();
+  private prioWaiting = 0;
   stats: SourceStats = { ok: 0, err: 0, lastLatency: null, lastError: null };
 
   constructor(
@@ -19,30 +21,61 @@ export class Source {
     private readonly headers: Record<string, string> = {},
   ) {}
 
-  /** Serializes calls for this source and keeps at least minIntervalMs between them. */
-  private async slot() {
+  /**
+   * Serializes calls for this source and keeps at least minIntervalMs between them.
+   * Priority calls (copy trades, urgent exits) jump ahead of every queued normal call; the spacing still holds.
+   */
+  private async slot(priority = false) {
+    const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    if (priority) {
+      this.prioWaiting++;
+      const prev = this.prioQueue;
+      let release!: () => void;
+      this.prioQueue = new Promise((r) => (release = r));
+      try {
+        await prev;
+        const wait = this.nextAt - Date.now();
+        if (wait > 0) await pause(wait);
+        this.nextAt = Date.now() + this.minIntervalMs;
+      } finally {
+        this.prioWaiting--;
+        release();
+      }
+      return;
+    }
     const prev = this.queue;
     let release!: () => void;
     this.queue = new Promise((r) => (release = r));
     await prev;
-    const wait = this.nextAt - Date.now();
-    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    // Re-check after every wait: a priority call may have gone first and pushed nextAt.
+    for (;;) {
+      if (this.prioWaiting > 0) {
+        await pause(25);
+        continue;
+      }
+      const wait = this.nextAt - Date.now();
+      if (wait > 0) {
+        await pause(wait);
+        continue;
+      }
+      break;
+    }
     this.nextAt = Date.now() + this.minIntervalMs;
     release();
   }
 
-  getJson(url: string, attempts = 2): Promise<unknown> {
-    return this.request(url, { method: "GET" }, attempts);
+  getJson(url: string, attempts = 2, priority = false): Promise<unknown> {
+    return this.request(url, { method: "GET" }, attempts, undefined, priority);
   }
 
-  postJson(url: string, body: unknown, attempts = 1, timeoutMs?: number): Promise<unknown> {
-    return this.request(url, { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" } }, attempts, timeoutMs);
+  postJson(url: string, body: unknown, attempts = 1, timeoutMs?: number, priority = false): Promise<unknown> {
+    return this.request(url, { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" } }, attempts, timeoutMs, priority);
   }
 
-  private async request(url: string, init: RequestInit, attempts: number, timeoutMs = this.timeoutMs): Promise<unknown> {
+  private async request(url: string, init: RequestInit, attempts: number, timeoutMs = this.timeoutMs, priority = false): Promise<unknown> {
     let lastErr: Error | null = null;
     for (let i = 0; i < attempts; i++) {
-      await this.slot();
+      await this.slot(priority);
       const started = Date.now();
       try {
         const res = await fetch(url, {
