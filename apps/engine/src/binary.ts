@@ -94,6 +94,9 @@ export class BinaryTrader {
   private aiReady = false;
   private lastPauseAlert: string | null = null;
   private lastRestBalanceAt = 0;
+  /** Called when a Deriv balance changes, so the engine can publish it at once (the app shows it live). */
+  onChange: (() => void) | null = null;
+  private lastSnapshot = "";
   private creds: { appId: string; token: string } | null = null;
 
   constructor(
@@ -284,6 +287,7 @@ export class BinaryTrader {
         this.info.balance = Number(b.balance);
         if (b.currency) this.info.currency = b.currency;
         this.info.balance_at = new Date().toISOString();
+        this.changed();
       }
     }
     if (m.msg_type === "proposal_open_contract" && !m.error) void this.onContract(m.proposal_open_contract as Record<string, unknown>);
@@ -311,6 +315,7 @@ export class BinaryTrader {
         this.info.balance_at = new Date().toISOString();
       }
       await this.refreshWallets();
+      this.changed();
       const best = pickAccount(accounts ?? [], type);
       if (best && best.account_id !== this.info.account_id && this.info.open === 0 && this.watching.size === 0) {
         this.log("info", "deriv: trocando para a conta com saldo", { from: this.info.account_id, to: best.account_id });
@@ -319,6 +324,13 @@ export class BinaryTrader {
     } catch (e) {
       this.log("warn", "deriv: falha ao ler contas", { error: (e as Error).message });
     }
+  }
+
+  private changed() {
+    const snap = JSON.stringify([this.info.balance, this.info.wallets?.map((w) => w.balances), this.info.legacy?.map((l) => l.balance)]);
+    if (snap === this.lastSnapshot) return;
+    this.lastSnapshot = snap;
+    this.onChange?.();
   }
 
   /** Deriv wallets (where deposits land). Needs the Payments scope; without it the room explains how to enable it. */

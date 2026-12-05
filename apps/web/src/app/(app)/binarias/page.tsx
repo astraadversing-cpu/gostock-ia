@@ -1,10 +1,10 @@
-import { ArrowRightLeft, Banknote, Bot, ChartCandlestick, ExternalLink, History, KeyRound, SlidersHorizontal } from "lucide-react";
+import { ArrowRightLeft, Banknote, Bot, ChartCandlestick, History, KeyRound, SlidersHorizontal } from "lucide-react";
 import type { WorkerInfo } from "@gostock/core";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { Empty, PageHeader, Panel, fmtDateTime, timeAgo } from "@/components/ui";
 import { createSupabaseServer } from "@/lib/supabase/server";
 import { CredentialsForm, DerivAddressForm, PowerForm, SendToDerivForm, SettingsForm, TransferForm, type SettingsView } from "./forms";
-import { BalanceHero } from "./balance-hero";
+import { LiveBalanceHero } from "./live-hero";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Opções Binárias · GoStock.IA" };
@@ -106,27 +106,7 @@ export default async function BinaryPage() {
       </PageHeader>
 
       {hasCreds && (
-        <BalanceHero
-          mode={connected ? (enabled ? "trading" : "idle") : "still"}
-          balance={connected && b?.balance != null ? money(b.balance, cur) : "—"}
-          brl={connected && b?.balance != null && usdBrl != null && cur === "USD" ? `R$ ${(b.balance * usdBrl).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : null}
-          accountLabel={
-            connected
-              ? `Conta ${b?.account_type === "real" ? "real" : "demo"} ${b?.account_id ?? ""}${b?.balance_at ? ` · atualizado ${timeAgo(b.balance_at, now)}` : ""}`
-              : b?.state === "erro" && b.last_error
-                ? `Deriv: ${b.last_error}`
-                : "Conectando à Deriv…"
-          }
-          status={
-            connected
-              ? enabled
-                ? { text: "OPERANDO", cls: "text-[#1fd17a] border-[#1fd17a]/40" }
-                : { text: "CONECTADA", cls: "text-[#C9F59A] border-[#A8F02E]/50" }
-              : b?.state === "erro"
-                ? { text: "ERRO", cls: "text-[#ff8a95] border-[#ff4d5e]/40" }
-                : { text: "CONECTANDO", cls: "text-muted border-line" }
-          }
-        >
+        <LiveBalanceHero enabled={enabled}>
           <details className="mt-3 group">
             <summary className="text-[12px] text-muted cursor-pointer list-none inline-flex items-center gap-1 hover:text-ink">
               <KeyRound size={12} /> Gerenciar conexão
@@ -135,7 +115,7 @@ export default async function BinaryPage() {
               <CredentialsForm connected={hasCreds} tokenHint={(st?.token_hint as string) ?? null} appId={(st?.app_id_hint as string) ?? null} />
             </div>
           </details>
-        </BalanceHero>
+        </LiveBalanceHero>
       )}
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 mb-4">
@@ -178,14 +158,8 @@ export default async function BinaryPage() {
           </Panel>
           )}
 
-          <Panel title={hasCreds ? "Depositar" : "2 · Depositar"} icon={Banknote}>
+          <Panel title={hasCreds ? "Saldo do robô" : "2 · Saldo do robô"} icon={Banknote}>
             <div className="space-y-3 text-[13px]">
-              <a href="https://home.deriv.com" target="_blank" rel="noreferrer" className="btn-primary w-full inline-flex items-center justify-center gap-2">
-                <ExternalLink size={15} /> Depositar na Deriv (Pix, cartão, cripto)
-              </a>
-              <p className="text-muted text-[12px]">
-                Abre a Deriv: toque em <b>Deposit</b>. O dinheiro cai na sua carteira Deriv; depois mande para as Opções aqui embaixo.
-              </p>
               {connected && b?.balance != null && (
                 <p className={`text-[12px] ${b.balance >= settings.stake ? "text-[#1fd17a]" : "text-[#f5c46b]"}`}>
                   {b.balance >= settings.stake

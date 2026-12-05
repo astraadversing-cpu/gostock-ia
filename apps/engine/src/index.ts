@@ -402,6 +402,13 @@ if (smart.stats.enabled) {
 } else {
   log("warn", "Smart Money desligado: precisa de SOLANA_RPC_URL dedicada");
 }
+// A Deriv balance change is published right away (throttled), so the app shows it live.
+let lastBinaryBeat = 0;
+binary.onChange = () => {
+  if (Date.now() - lastBinaryBeat < 3_000) return;
+  lastBinaryBeat = Date.now();
+  void beat("running");
+};
 // Opções binárias: connection/balance always (when credentials exist); trading only when switched on in the app.
 setTimeout(() => loop(() => binary.tick(), 10_000, "binary"), 20_000);
 // First status note 2 min after start (agents warmed up), then every 10 min.
