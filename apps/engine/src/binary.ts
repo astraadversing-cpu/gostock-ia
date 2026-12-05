@@ -393,6 +393,7 @@ export class BinaryTrader {
           // The legacy list has no balance: the latest statement entry's balance_after is the current balance.
           const st = await this.rest(`/trading/v1/options/legacy/statement?loginid=${encodeURIComponent(loginid)}&limit=50`, this.creds);
           bal = latestBalance(st) ?? NaN;
+          if (!Number.isFinite(bal)) this.info.legacy_raw = `extrato ${loginid}: ${String(JSON.stringify(st) ?? "vazio").slice(0, 500)}`;
         }
         if (Number.isFinite(bal)) out.push({ id: loginid, currency: String(acc.currency ?? "USD"), balance: bal });
       }
