@@ -283,6 +283,29 @@ export class WalletService {
       .eq("id", this.walletId);
   }
 
+  /**
+   * Opens this wallet's token account for `mint` when it does not exist yet (e.g. the Jupiter Lend receipt token,
+   * which its deposit transaction expects to exist). The rent (~0.002 SOL) is booked as a SOL cost.
+   */
+  async ensureTokenAccount(mint: string, memo: string): Promise<boolean> {
+    if (!this.ready || !this.address) return false;
+    if ((await this.rpc.tokenAccounts(this.address, mint)).length) return true;
+    const info = await this.rpc.call<{ value: { owner: string } | null }>("getAccountInfo", [mint, { encoding: "base64" }]);
+    if (!info?.value) throw new Error(`mint ${mint.slice(0, 6)}… não encontrado`);
+    const program = new PublicKey(info.value.owner);
+    const owner = this.signer().publicKey;
+    const mintKey = new PublicKey(mint);
+    const ata = getAssociatedTokenAddressSync(mintKey, owner, false, program);
+    this.inFlight++;
+    try {
+      const { signature, tx } = await this.sendSigned([createAssociatedTokenAccountIdempotentInstruction(owner, ata, owner, mintKey, program)], async () => {});
+      if (tx?.meta) await this.postLedger(this.solFeeEntries(deltasFor(tx, this.address).sol), "rent", signature, memo);
+      return Boolean(tx?.meta && !tx.meta.err);
+    } finally {
+      this.inFlight--;
+    }
+  }
+
   // ------------------------------------------------------------ signing simple transfers
   private async sendSigned(ixs: TransactionInstruction[], onSignature: (sig: string) => Promise<void>): Promise<{ signature: string; tx: ParsedTx | null }> {
     const kp = this.signer();

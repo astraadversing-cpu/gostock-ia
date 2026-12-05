@@ -28,6 +28,8 @@ export class Earn {
   private busy: Promise<unknown> | null = null;
   /** While a vault move is unresolved it counts as "in flight", so reconciliation waits instead of raising a false alarm. */
   private held = false;
+  /** Receipt token (jlUSDC) of the USDC vault, read from Jupiter. */
+  private receiptMint: string | null = null;
 
   constructor(
     private readonly db: SupabaseClient,
@@ -150,6 +152,16 @@ export class Earn {
     const owner = this.wallet.address!;
     const atomic = Math.floor(amount * 1e6);
     if (atomic < 10_000) return; // < 0.01 USDC
+    if (kind === "deposit") {
+      // The deposit expects the receipt-token account to exist: open it once (one-time ~0.002 SOL rent).
+      if (!this.receiptMint) {
+        const vaults = (await this.source.getJson(`${API}/tokens`, 1)) as Record<string, unknown>[];
+        const v = (Array.isArray(vaults) ? vaults : []).find((t) => t.assetAddress === USDC_MINT);
+        this.receiptMint = typeof v?.address === "string" ? v.address : null;
+      }
+      if (!this.receiptMint) throw new Error("cofre USDC do Jupiter Lend não encontrado");
+      if (!(await this.wallet.ensureTokenAccount(this.receiptMint, "conta do recibo do rendimento (jlUSDC) aberta"))) throw new Error("não deu para abrir a conta do recibo jlUSDC");
+    }
     const body = (await this.source.postJson(`${API}/${kind}`, { asset: USDC_MINT, signer: owner, amount: String(atomic) }, 1, 20_000, true)) as { transaction?: string; error?: string };
     if (!body?.transaction) throw new Error(`Jupiter Lend (${kind}): ${body?.error ?? "sem transação"}`);
     const tx = VersionedTransaction.deserialize(Buffer.from(body.transaction, "base64"));
