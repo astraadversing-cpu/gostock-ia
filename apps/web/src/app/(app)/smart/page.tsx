@@ -26,7 +26,7 @@ export default async function SmartMoneyPage() {
       .order("realized_sol", { ascending: false, nullsFirst: false })
       .order("early_hits", { ascending: false })
       .limit(80),
-    supabase.from("smart_buys").select("id,wallet,mint,symbol,sol_spent,at").order("at", { ascending: false }).limit(30),
+    supabase.from("smart_buys").select("id,wallet,mint,symbol,sol_spent,at").eq("side", "buy").order("at", { ascending: false }).limit(30),
     supabase.from("smart_scans").select("mint,symbol,scanned_at,early_buyers,detail").order("scanned_at", { ascending: false }).limit(10),
     supabase.from("worker_heartbeats").select("info").order("last_seen", { ascending: false }).limit(1).maybeSingle(),
   ]);

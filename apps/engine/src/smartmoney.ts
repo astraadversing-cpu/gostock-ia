@@ -452,6 +452,8 @@ export class SmartMoney {
       this.stats.copySells++;
       const { data: tok } = await this.db.from("tokens").select("symbol").eq("mint", tr.mint).maybeSingle();
       void this.onCopySell({ wallet, name: this.copied.get(wallet) ?? null, mint: tr.mint, symbol: (tok?.symbol as string) ?? null, signature, detectedMs, fraction }).catch(() => {});
+      // Shown in the Copy Trader room's live feed.
+      await this.db.from("smart_buys").insert({ wallet, mint: tr.mint, symbol: (tok?.symbol as string) ?? null, sol_spent: tr.sol, signature, at: new Date(detectedMs).toISOString(), side: "sell", fraction });
       return;
     }
     if (tr.side !== "buy" || tr.sol < MIN_EARLY_BUY_SOL) return;
@@ -470,7 +472,7 @@ export class SmartMoney {
     // Pull the token into the radar for 2 h so the Hunter analyzes it with fresh data.
     await this.db.from("tokens").upsert({ mint: tr.mint, sources: ["smart_money"], first_seen: now.toISOString(), last_seen: now.toISOString() }, { onConflict: "mint", ignoreDuplicates: true });
     await this.db.from("tokens").update({ smart_until: new Date(now.getTime() + 2 * 3_600_000).toISOString(), last_seen: now.toISOString() }).eq("mint", tr.mint);
-    const { data: recent } = await this.db.from("smart_buys").select("wallet").eq("mint", tr.mint).gte("at", new Date(now.getTime() - 10 * 60_000).toISOString());
+    const { data: recent } = await this.db.from("smart_buys").select("wallet").eq("side", "buy").eq("mint", tr.mint).gte("at", new Date(now.getTime() - 10 * 60_000).toISOString());
     const wallets = new Set((recent ?? []).map((r) => r.wallet as string)).size;
     this.log("info", "smart money comprou", { symbol, sol: Number(tr.sol.toFixed(3)), wallets_10min: wallets });
     if (this.onBuy) await this.onBuy(tr.mint, symbol, wallets).catch(() => {});
@@ -478,7 +480,7 @@ export class SmartMoney {
 
   /** Distinct watched wallets that bought each mint in the last `minutes`. */
   async recentBuyers(minutes = 15): Promise<Map<string, number>> {
-    const { data } = await this.db.from("smart_buys").select("mint,wallet").gte("at", new Date(Date.now() - minutes * 60_000).toISOString());
+    const { data } = await this.db.from("smart_buys").select("mint,wallet").eq("side", "buy").gte("at", new Date(Date.now() - minutes * 60_000).toISOString());
     const sets = new Map<string, Set<string>>();
     for (const r of data ?? []) {
       const s = sets.get(r.mint as string) ?? new Set<string>();
