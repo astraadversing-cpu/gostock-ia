@@ -391,7 +391,10 @@ export class BinaryTrader {
         let bal = Number(acc.balance ?? NaN);
         if (!Number.isFinite(bal)) {
           // The legacy list has no balance: the latest statement entry's balance_after is the current balance.
-          const st = await this.rest(`/trading/v1/options/legacy/statement?loginid=${encodeURIComponent(loginid)}&limit=50`, this.creds);
+          // Without a date range the statement only covers recent days: ask from 2015 on (oldest entries are enough to find the last one).
+          const from = Math.floor(Date.UTC(2015, 0, 1) / 1000);
+          const to = Math.floor(Date.now() / 1000);
+          const st = await this.rest(`/trading/v1/options/legacy/statement?loginid=${encodeURIComponent(loginid)}&limit=500&date_from=${from}&date_to=${to}`, this.creds);
           bal = latestBalance(st) ?? NaN;
           if (!Number.isFinite(bal)) this.info.legacy_raw = `extrato ${loginid}: ${String(JSON.stringify(st) ?? "vazio").slice(0, 500)}`;
         }
