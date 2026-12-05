@@ -15,6 +15,7 @@ import {
   planPumpEntry,
   pumpProfitCapUsd,
   pumpProfitTargetUsd,
+  refundableRentUsd,
   riskFromRugcheck,
   type LiveSetup,
   type PumpInfo,
@@ -428,7 +429,7 @@ export class PumpRoom {
     this.log("info", "sala pump: compra executada", { symbol: sym, spent, signature: fill.signature });
   }
 
-  /** Every 15 s, also with the robot off: protection of open positions never stops. */
+  /** Every 5 s, also with the robot off: protection of open positions never stops. */
   async manage() {
     const { data: positions } = await this.db.from("pump_positions").select("*").eq("status", "open");
     this.openCount = positions?.length ?? 0;
@@ -453,7 +454,7 @@ export class PumpRoom {
       const peak = Math.max(Number(p.peak_value_usd ?? 0), value);
       await this.db.from("pump_positions").update({ last_value_usd: value, peak_value_usd: peak, last_check_at: new Date().toISOString() }).eq("id", id);
       const d = evaluatePumpExit(
-        { costBasisUsd: Number(p.cost_basis_usd), peakValueUsd: peak, realizedUsd: Number(p.realized_pnl_usd ?? 0), openedAt: p.opened_at as string },
+        { costBasisUsd: Number(p.cost_basis_usd), peakValueUsd: peak, realizedUsd: Number(p.realized_pnl_usd ?? 0) + refundableRentUsd(p.fees_usd, p.rent_reclaimed_at), openedAt: p.opened_at as string },
         value,
         now,
         pumpProfitTargetUsd(this.usdBrl),

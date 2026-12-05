@@ -439,7 +439,8 @@ if (pump) {
   // Study first (72 h replay), then the hunt every 30 s on the monitored universe.
   setTimeout(() => void pump.refreshStudy(true).catch((e) => log("warn", "sala pump: estudo inicial falhou", { error: (e as Error).message })), 40_000);
   setTimeout(() => loop(() => pump.hunt(), 30_000, "pump.hunt"), 60_000);
-  loop(() => pump.manage(), 15_000, "pump.manage");
+  // Every 5 s: a fixed R$ 3 target on a fast coin is easy to miss between checks.
+  loop(() => pump.manage(), 5_000, "pump.manage");
   setTimeout(() => loop(() => pump.convertSol(), 60_000, "pump.convert"), 90_000);
   setTimeout(() => loop(() => pump.pruneHistory(), 3_600_000, "pump.prune"), 300_000);
 }

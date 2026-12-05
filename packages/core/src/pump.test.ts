@@ -110,8 +110,19 @@ test("R$ 3 in dollars follows the quote", () => {
 
 test("exits: sells everything at +R$ 3 net, stop −20%, 90 minutes", () => {
   const p = { costBasisUsd: 8, peakValueUsd: 8, realizedUsd: -0.03, openedAt: new Date(NOW - 10 * 60_000).toISOString() };
-  assert.match(evaluatePumpExit(p, 8.7, NOW, 0.6, 0.6).reason ?? "", /^meta de R\$ 3: \+US\$ 0\.62/);
+  assert.match(evaluatePumpExit(p, 8.7, NOW, 0.6, 0.6).reason ?? "", /^meta de R\$ 3: \+US\$ 0\.66/);
   assert.equal(evaluatePumpExit(p, 8.6, NOW, 0.6, 0.6).action, "hold");
   assert.match(evaluatePumpExit(p, 6.3, NOW, 0.6, 0.6).reason ?? "", /^stop/);
   assert.match(evaluatePumpExit({ ...p, openedAt: new Date(NOW - 91 * 60_000).toISOString() }, 8.2, NOW, 0.6, 0.6).reason ?? "", /^tempo máximo de 90 min/);
+});
+
+test("PQC case: account rent is not a loss, so the R$ 3 target triggers at the real R$ 3", async () => {
+  const { refundableRentUsd } = await import("./hunter.ts");
+  // buy booked 0.087 of "fees", almost all of it rent that comes back on close
+  const rent = refundableRentUsd(0.087, null);
+  assert.ok(Math.abs(rent - 0.077) < 1e-9);
+  assert.equal(refundableRentUsd(0.087, "2026-12-05T22:05:00Z"), 0);
+  const p = { costBasisUsd: 6.06, peakValueUsd: 6.6, realizedUsd: -0.087 + rent, openedAt: new Date(NOW - 8 * 60_000).toISOString() };
+  // peak seen on PQC: 6.7228 → net ≈ +0.64 ≥ 0.53 → sells (before the fix it held at +0.526)
+  assert.match(evaluatePumpExit(p, 6.7228, NOW, 0.53, 0.53).reason ?? "", /^meta de R\$ 3/);
 });

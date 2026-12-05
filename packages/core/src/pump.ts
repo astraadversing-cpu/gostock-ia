@@ -51,7 +51,8 @@ export const PUMP_EXIT = {
   profitTargetBrl: 3,
   profitCapBrl: 3,
   profitTargetUsdFallback: 0.54,
-  sellFeeUsd: 0.05,
+  /** Network fee of the sell itself (measured ≈ US$ 0.0004; a margin for priority fees). */
+  sellFeeUsd: 0.01,
   stopLoss: -0.2,
   maxHoldMin: 90,
 } as const;

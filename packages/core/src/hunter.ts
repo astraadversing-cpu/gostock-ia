@@ -305,7 +305,18 @@ export const COPY_TRAIL = 0.3;
  * (floor = cap: the R$ 5 guarantee / R$ 10 cap variant is kept in the code but both are R$ 3 now.)
  * Replaced the +60% target (and, before it, the fixed US$ 2).
  */
-export const BRL_TARGET = { floorBrl: 3, capBrl: 3, fallbackUsdBrl: 5.6, sellFeeUsd: 0.03 };
+export const BRL_TARGET = { floorBrl: 3, capBrl: 3, fallbackUsdBrl: 5.6, sellFeeUsd: 0.01 };
+
+/**
+ * Most of a buy's "fee" is the rent (~0.0015–0.002 SOL ≈ US$ 0.09) to open the token account, and it comes back
+ * when the account is closed after the sale. Counting it as lost made the R$ 3 target need ~R$ 3.50 (PQC, dez/2026).
+ * Exit rules add it back while the position is open; anything above 1 cent of booked fees is treated as rent.
+ */
+export function refundableRentUsd(feesUsd: unknown, rentReclaimedAt: unknown): number {
+  if (rentReclaimedAt) return 0;
+  const f = Number(feesUsd ?? 0);
+  return Number.isFinite(f) ? Math.max(0, f - 0.01) : 0;
+}
 
 export interface UsdTargets {
   floorUsd: number;
