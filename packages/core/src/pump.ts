@@ -34,8 +34,10 @@ export const PUMP_RULES = {
   maxOpen: 3,
   /** Real round trip (buy then sell back) above this is vetoed. */
   maxRoundTrip: 0.06,
-  /** Network fee estimate per swap, used in the plan. */
-  feeUsd: 0.05,
+  /** Network fee estimate per swap, used in the plan (priority fee included; account rent comes back on close). */
+  feeUsd: 0.03,
+  /** Below this equity the room makes one trade at a time with its free balance. */
+  smallRoomUsd: 30,
   aiVetoConfidence: 0.7,
   dailyLossPct: 0.35,
   reserveSol: 0.03,
@@ -45,10 +47,10 @@ export const PUMP_RULES = {
 
 /** Exits match the study: target first, stop −20%, 90 minutes. */
 export const PUMP_EXIT = {
-  /** Owner rule (dez/2026), both rooms: +R$ 5 net is the target and is guaranteed once reached; sells all at +R$ 10. */
-  profitTargetBrl: 5,
-  profitCapBrl: 10,
-  profitTargetUsdFallback: 0.89,
+  /** Owner rule (dez/2026), both rooms: fixed +R$ 3 net per trade, then it sells everything automatically. */
+  profitTargetBrl: 3,
+  profitCapBrl: 3,
+  profitTargetUsdFallback: 0.54,
   sellFeeUsd: 0.05,
   stopLoss: -0.2,
   maxHoldMin: 90,
@@ -193,12 +195,15 @@ export interface EntryPlan {
   evUsd: number;
 }
 
-/** Sizes to try: 20/30/40% of equity; a small room (40% below US$ 5) uses its free balance in one trade. */
+/**
+ * Sizes to try. With a small fixed target (R$ 3) a big size risks a lot on the stop for little gain, and a tiny
+ * one needs a big move: the planner tries shares of the balance plus a few fixed amounts and keeps the one with
+ * the best expected result among those with a good chance.
+ */
 export function pumpSizes(equityUsd: number, freeUsd: number, r = PUMP_RULES): number[] {
   const cap = (v: number) => Math.floor(Math.min(v, freeUsd, r.maxTradeUsd) * 100) / 100;
-  const sizes = r.sizeFractions.map((f) => cap(equityUsd * f)).filter((v) => v >= r.minTradeUsd);
-  if (!sizes.length && freeUsd >= r.minTradeUsd) sizes.push(cap(freeUsd));
-  return [...new Set(sizes)];
+  const fromShares = equityUsd < r.smallRoomUsd ? [1, 0.75, 0.5].map((f) => freeUsd * f) : r.sizeFractions.map((f) => equityUsd * f);
+  return [...new Set([...fromShares, 8, 10, 12, 15].map(cap))].filter((v) => v >= r.minTradeUsd).sort((a, b) => a - b);
 }
 
 /**
@@ -229,7 +234,7 @@ export function planPumpEntry(
       const loss = size * -x.stopLoss + 2 * r.feeUsd;
       const ev = chance.p * target - chance.stopFirst * loss - (1 - chance.p - chance.stopFirst) * 2 * r.feeUsd;
       if (chance.lower >= r.minProbLower && ev > 0) {
-        if (!chosen || target > chosen.targetUsd) chosen = { sizeUsd: size, targetUsd: target, move, chance, evUsd: Math.round(ev * 100) / 100 };
+        if (!chosen || target > chosen.targetUsd || (target === chosen.targetUsd && ev > chosen.evUsd)) chosen = { sizeUsd: size, targetUsd: target, move, chance, evUsd: Math.round(ev * 100) / 100 };
         break;
       }
     }

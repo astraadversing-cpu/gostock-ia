@@ -300,12 +300,12 @@ export const COPY_MAX_HOLD_H = 6;
 export const COPY_TRAIL = 0.3;
 
 /**
- * Owner rule (dez/2026), both rooms: profit target in REAIS per trade, net of fees.
- * Once the trade is up R$ 5, those R$ 5 are guaranteed (it sells if it falls back to +R$ 5);
- * if it keeps going it sells everything at +R$ 10 and looks for the next token.
+ * Owner rule (dez/2026), both rooms: fixed profit target in REAIS per trade, net of fees.
+ * At +R$ 3 it sells everything automatically and looks for the next token.
+ * (floor = cap: the R$ 5 guarantee / R$ 10 cap variant is kept in the code but both are R$ 3 now.)
  * Replaced the +60% target (and, before it, the fixed US$ 2).
  */
-export const BRL_TARGET = { floorBrl: 5, capBrl: 10, fallbackUsdBrl: 5.6, sellFeeUsd: 0.03 };
+export const BRL_TARGET = { floorBrl: 3, capBrl: 3, fallbackUsdBrl: 5.6, sellFeeUsd: 0.03 };
 
 export interface UsdTargets {
   floorUsd: number;
@@ -320,7 +320,7 @@ export function brlTargetsUsd(usdBrl: number | null | undefined, t = BRL_TARGET)
 
 /** Exit reason for the R$ 5 / R$ 10 rule, or null to keep holding. `netNow`/`netPeak` are US$ net of fees. */
 export function brlTargetExit(netNow: number, netPeak: number, x: UsdTargets, t = BRL_TARGET): string | null {
-  if (netNow >= x.capUsd) return `meta de R$ ${t.capBrl} atingida: +US$ ${netNow.toFixed(2)} líquido`;
+  if (netNow >= x.capUsd) return `meta de R$ ${t.capBrl} atingida: +US$ ${netNow.toFixed(2)} líquido (≈ R$ ${(netNow * (t.capBrl / x.capUsd)).toFixed(2)})`;
   if (netPeak >= x.floorUsd && netNow <= x.floorUsd) return `lucro de R$ ${t.floorBrl} garantido: +US$ ${netNow.toFixed(2)} líquido (topo foi +US$ ${netPeak.toFixed(2)})`;
   return null;
 }

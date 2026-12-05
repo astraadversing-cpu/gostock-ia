@@ -282,7 +282,7 @@ export class PumpRoom {
     const target = pl?.targetUsd ?? maxTarget;
     if (!reasons.length && pl && rt) {
       aiView = await this.ai.assess({
-        contexto: `Sala Pump: memecoin com pool já crescendo forte. Plano: comprar US$ ${pl.sizeUsd.toFixed(2)} com meta de +US$ ${target.toFixed(2)} (R$ 5) líquidos, garantida ao ser atingida, e venda total em +US$ ${pumpProfitCapUsd(this.usdBrl).toFixed(2)} (R$ 10); stop -20%; no máximo 90 min. ` +
+        contexto: `Sala Pump: memecoin com pool já crescendo forte. Plano: comprar US$ ${pl.sizeUsd.toFixed(2)} e vender tudo automaticamente ao lucrar +US$ ${target.toFixed(2)} (R$ 3) líquidos; stop -20%; no máximo 90 min. ` +
           "O estudo do histórico de 72 h (snapshots de 1 min) diz com que frequência setups iguais atingiram a alta necessária antes do stop. Seja cético: diga contra se os números parecerem pump artificial, distribuição ou exaustão.",
         token: x.symbol,
         nome: x.name,
@@ -424,7 +424,7 @@ export class PumpRoom {
     await this.db.from("pump_orders").update({ status: "finalized", position_id: pos?.id ?? null, actual_out: fill.outputReceived.toString(), fee_sol: -fill.solDelta, fee_usd: feeUsd, finalized_at: new Date().toISOString() }).eq("id", order.id);
     this.enteredToday++;
     this.openCount++;
-    await this.alert("success", "BUY_EXECUTED", "COMPRA EXECUTADA", `${sym}: US$ ${spent.toFixed(2)} da carteira da sala, confirmada on-chain. Meta: +US$ ${plan.target.toFixed(2)} (R$ 5) garantidos ao atingir; vende tudo em +R$ 10. ${plan.reason}.`, { mint: plan.mint, size_usd: spent, signature: fill.signature });
+    await this.alert("success", "BUY_EXECUTED", "COMPRA EXECUTADA", `${sym}: US$ ${spent.toFixed(2)} da carteira da sala, confirmada on-chain. Vende tudo automaticamente ao lucrar +US$ ${plan.target.toFixed(2)} (R$ 3). ${plan.reason}.`, { mint: plan.mint, size_usd: spent, signature: fill.signature });
     this.log("info", "sala pump: compra executada", { symbol: sym, spent, signature: fill.signature });
   }
 
