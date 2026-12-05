@@ -265,10 +265,15 @@ export interface OpenPosition {
   entryRiskLevel: TokenState["riskLevel"];
   /** Net result already booked on this position (entry fee, partial sales). */
   realizedUsd?: number;
+  /** USD originally spent on the entry (whole position, before partial sales). */
+  entryCostUsd?: number;
 }
 
-/** Owner rule (dez/2026): once a trade is up at least this much (net), sell it all and look for the next token. */
-export const TAKE_PROFIT_USD = 2;
+/**
+ * Owner rule (dez/2026): once a trade is up this much net (fees included) on what was invested, sell it all
+ * and look for the next token. Replaced the fixed US$ 2 target, which small positions almost never reached.
+ */
+export const TAKE_PROFIT_PCT = 0.6;
 
 export type ExitDecision =
   | { action: "hold"; stopRet: number }
@@ -285,8 +290,11 @@ export function evaluateExit(pos: OpenPosition, valueUsd: number, t: TokenState,
 
   if (t.riskLevel === "danger" && pos.entryRiskLevel !== "danger") return { action: "exit", reason: "RugCheck passou a apontar risco crítico", stopRet };
   if (t.liquidityUsd != null && t.liquidityUsd < 0.8 * pos.entryLiquidityUsd) return { action: "exit", reason: "liquidez caiu mais de 20% desde a entrada", stopRet };
+  const invested = pos.entryCostUsd && pos.entryCostUsd > 0 ? pos.entryCostUsd : pos.costBasisUsd;
   const netProfit = (pos.realizedUsd ?? 0) + valueUsd - pos.costBasisUsd;
-  if (netProfit >= TAKE_PROFIT_USD) return { action: "exit", reason: `lucro-alvo atingido: +US$ ${netProfit.toFixed(2)} (meta US$ ${TAKE_PROFIT_USD})`, stopRet };
+  if (invested > 0 && netProfit / invested >= TAKE_PROFIT_PCT) {
+    return { action: "exit", reason: `lucro-alvo atingido: +${Math.round((netProfit / invested) * 100)}% (+US$ ${netProfit.toFixed(2)}, meta +${Math.round(TAKE_PROFIT_PCT * 100)}%)`, stopRet };
+  }
   if (ret <= stopRet) return { action: "exit", reason: trailing ? "trailing stop atingido" : "stop inicial atingido", stopRet };
 
   if (pos.partials === 0 && ret >= 0.4) return { action: "partial", fraction: 1 / 3, reason: "realização parcial em +40%", stopRet };

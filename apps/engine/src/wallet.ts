@@ -5,6 +5,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { Keypair, PublicKey, SystemProgram, Transaction, type TransactionInstruction } from "@solana/web3.js";
 import {
   createAssociatedTokenAccountIdempotentInstruction,
+  createBurnInstruction,
   createCloseAccountInstruction,
   createTransferCheckedInstruction,
   getAssociatedTokenAddressSync,
@@ -292,31 +293,53 @@ export class WalletService {
     return { signature, tx: await this.rpc.waitFinalized(signature, 120_000) };
   }
 
-  /** Closes an empty token account after a full exit to recover its rent (~0.002 SOL). */
-  async closeEmptyTokenAccounts(mint: string) {
-    if (!this.ready) return;
-    const accounts = await this.rpc.tokenAccounts(this.address!, mint).catch(() => []);
+  /**
+   * After a full exit: closes the token account(s) of `mint` to recover their rent (~0.0015–0.002 SOL each).
+   * Leftover tokens (dust, or a rugged token nobody buys) are burned first, only when `canBurn` agrees.
+   * Returns the SOL recovered and whether every account was handled (false = try again later).
+   */
+  async reclaimTokenAccounts(mint: string, canBurn: (atomic: bigint) => Promise<boolean>): Promise<{ sol: number; done: boolean }> {
+    if (!this.ready || mint === USDC_MINT) return { sol: 0, done: true };
+    let accounts: { address: string; program: string; amount: string }[];
+    try {
+      accounts = await this.rpc.tokenAccounts(this.address!, mint);
+    } catch {
+      return { sol: 0, done: false };
+    }
+    let sol = 0;
+    let done = true;
     for (const acc of accounts) {
-      if (acc.amount !== "0") continue;
       const owner = this.signer().publicKey;
+      const program = new PublicKey(acc.program);
+      const ixs: TransactionInstruction[] = [];
+      const amount = BigInt(acc.amount);
+      if (amount > 0n) {
+        if (!(await canBurn(amount).catch(() => false))) {
+          done = false;
+          continue;
+        }
+        ixs.push(createBurnInstruction(new PublicKey(acc.address), new PublicKey(mint), owner, amount, [], program));
+      }
+      ixs.push(createCloseAccountInstruction(new PublicKey(acc.address), owner, owner, [], program));
       this.inFlight++;
       try {
-        const { signature, tx } = await this.sendSigned(
-          [createCloseAccountInstruction(new PublicKey(acc.address), owner, owner, [], new PublicKey(acc.program))],
-          async () => {},
-        );
+        const { signature, tx } = await this.sendSigned(ixs, async () => {});
         if (tx?.meta && !tx.meta.err) {
           const d = deltasFor(tx, this.address!);
-          await this.postLedger(this.solFeeEntries(d.sol), "rent", signature, "conta de token vazia fechada (aluguel recuperado)");
-        } else if (tx?.meta) {
-          await this.postLedger(this.solFeeEntries(deltasFor(tx, this.address!).sol), "rent", signature, "falha ao fechar conta de token");
+          sol += d.sol;
+          await this.postLedger(this.solFeeEntries(d.sol), "rent", signature, amount > 0n ? "sobra de token queimada e conta fechada (aluguel recuperado)" : "conta de token vazia fechada (aluguel recuperado)");
+        } else {
+          done = false;
+          if (tx?.meta) await this.postLedger(this.solFeeEntries(deltasFor(tx, this.address!).sol), "rent", signature, "falha ao fechar conta de token");
         }
       } catch (e) {
-        this.log("warn", "não foi possível fechar conta de token vazia", { mint, error: (e as Error).message });
+        done = false;
+        this.log("warn", "não foi possível fechar conta de token", { mint, error: (e as Error).message });
       } finally {
         this.inFlight--;
       }
     }
+    return { sol, done };
   }
 
   // ------------------------------------------------------------ withdrawals

@@ -37,9 +37,19 @@ export class Jupiter {
     };
   }
 
-  /** Order with taker: returns an unsigned transaction to sign plus the requestId for /execute. */
-  async order(inputMint: string, outputMint: string, amountAtomic: string, taker: string): Promise<Quote & { transaction: string; requestId: string }> {
-    const url = `${BASE}?inputMint=${inputMint}&outputMint=${outputMint}&amount=${amountAtomic}&taker=${taker}`;
+  /**
+   * Order with taker: returns an unsigned transaction to sign plus the requestId for /execute.
+   * `maxPriorityLamports` caps priority fee + tips (broadcastFeeType=maxCap); omitted = Jupiter's automatic fee.
+   */
+  async order(
+    inputMint: string,
+    outputMint: string,
+    amountAtomic: string,
+    taker: string,
+    maxPriorityLamports?: number,
+  ): Promise<Quote & { transaction: string; requestId: string; feeLamports: { priority: number | null; signature: number | null; rent: number | null } }> {
+    let url = `${BASE}?inputMint=${inputMint}&outputMint=${outputMint}&amount=${amountAtomic}&taker=${taker}`;
+    if (maxPriorityLamports != null) url += `&priorityFeeLamports=${Math.round(maxPriorityLamports)}&broadcastFeeType=maxCap`;
     const body = (await this.source.getJson(url, 1)) as Record<string, unknown>;
     if (typeof body?.transaction !== "string" || !body.transaction || typeof body.requestId !== "string") {
       const code = body?.errorMessage ?? body?.error ?? body?.errorCode ?? "sem transação";
@@ -52,6 +62,11 @@ export class Jupiter {
       feeBps: typeof body.feeBps === "number" ? body.feeBps : null,
       transaction: body.transaction,
       requestId: body.requestId,
+      feeLamports: {
+        priority: num(body.prioritizationFeeLamports),
+        signature: num(body.signatureFeeLamports),
+        rent: num(body.rentFeeLamports),
+      },
     };
   }
 
@@ -91,4 +106,9 @@ export class Jupiter {
 export function fractionOf(atomic: string, fraction: number): string {
   const scaled = BigInt(Math.round(fraction * 1_000_000));
   return ((BigInt(atomic) * scaled) / 1_000_000n).toString();
+}
+
+function num(v: unknown): number | null {
+  const n = typeof v === "string" ? Number(v) : v;
+  return typeof n === "number" && Number.isFinite(n) ? n : null;
 }

@@ -26,7 +26,7 @@ import {
 } from "@gostock/core";
 import { Analyst } from "./ai.ts";
 import { Jupiter, USDC_MINT, fractionOf } from "./jupiter.ts";
-import type { Executor, SwapFill } from "./executor.ts";
+import { isUrgentExit, type Executor, type SwapFill } from "./executor.ts";
 import type { WalletService } from "./wallet.ts";
 
 type Log = (level: "info" | "warn" | "error", msg: string, extra?: Record<string, unknown>) => void;
@@ -47,6 +47,8 @@ const MAX_EXIT_FAILURES = 5;
 const EMERGENCY_QUOTE_MISSES = 3;
 /** Below this pool liquidity a position whose exit got stuck is written off as a loss. */
 const WRITE_OFF_MAX_LIQUIDITY_USD = 1_000;
+/** Leftover tokens worth less than this are burned when their account is closed. */
+const DUST_USD = 0.05;
 
 type RealMode = "assisted" | "autonomous";
 interface EntryPlan {
@@ -488,6 +490,7 @@ export class Titan {
         stopDistance: Number(p.stop_distance ?? 0.15),
         entryRiskLevel: (p.entry_risk_level as TokenState["riskLevel"]) ?? null,
         realizedUsd: Number(p.realized_pnl_usd ?? 0),
+        entryCostUsd: Number(p.cost_usd ?? 0),
       };
       const d = evaluateExit(open, value, t, now);
       await this.db
@@ -854,6 +857,88 @@ export class Titan {
     this.log("info", "compra real executada", { symbol: plan.symbol, spent, signature: fill.signature });
   }
 
+  /**
+   * The rent paid to open a token account on a buy comes back when the account is closed. It is credited
+   * back to the position (rent_refund_usd and realized result) so fees show only what was really spent.
+   */
+  private async reclaimRent(positionId: string) {
+    const wallet = this.wallet;
+    if (!wallet?.ready) return;
+    const { data: p } = await this.db.from("positions").select("id,mint,mode,status,exit_detail,realized_pnl_usd,fees_usd,rent_refund_usd,rent_reclaimed_at").eq("id", positionId).maybeSingle();
+    if (!p || p.mode === "paper" || p.status !== "closed" || p.rent_reclaimed_at) return;
+    const { count } = await this.db.from("positions").select("id", { count: "exact", head: true }).eq("mint", p.mint).in("status", ["open", "closing", "exit_stuck"]);
+    if ((count ?? 0) > 0) return; // the account is in use by a newer position
+    const writtenOff = Boolean((p.exit_detail as Record<string, unknown> | null)?.written_off);
+    const { sol, done } = await wallet.reclaimTokenAccounts(p.mint as string, async (atomic) => {
+      try {
+        return (await this.jupiter.sellValueUsd(p.mint as string, atomic.toString())).usd < DUST_USD;
+      } catch {
+        // No quote: burn only what was already written off as a loss (nobody buys it).
+        return writtenOff;
+      }
+    });
+    if (!done && sol <= 0) return;
+    const usd = sol > 0 && wallet.solUsd != null ? sol * wallet.solUsd : 0;
+    await this.db
+      .from("positions")
+      .update({
+        rent_reclaimed_at: done ? new Date().toISOString() : null,
+        rent_refund_usd: Number(p.rent_refund_usd ?? 0) + usd,
+        realized_pnl_usd: Number(p.realized_pnl_usd ?? 0) + usd,
+        fees_usd: Math.max(0, Number(p.fees_usd ?? 0) - usd),
+      })
+      .eq("id", positionId);
+    if (usd > 0) this.log("info", "aluguel da conta de token recuperado", { position_id: positionId, sol, usd });
+  }
+
+  /**
+   * Owner request (dez/2026): one push at the end of the day (from 23:50 BRT) with trades, net result,
+   * fees and the exit rule that sold most. Sent once per day.
+   */
+  async dailySummary() {
+    const brt = new Date(Date.now() - 3 * 3_600_000);
+    if (brt.getUTCHours() * 60 + brt.getUTCMinutes() < 23 * 60 + 50) return;
+    const dayStart = startOfDayBrt().toISOString();
+    const { count: sent } = await this.db.from("alerts").select("id", { count: "exact", head: true }).eq("type", "DAILY_SUMMARY").gte("created_at", dayStart);
+    if ((sent ?? 0) > 0) return;
+    const [{ data: closed }, { count: open }] = await Promise.all([
+      this.db.from("positions").select("symbol,realized_pnl_usd,fees_usd,exit_reason").neq("mode", "paper").eq("status", "closed").gte("closed_at", dayStart),
+      this.db.from("positions").select("id", { count: "exact", head: true }).neq("mode", "paper").in("status", ["open", "closing"]),
+    ]);
+    const rows = closed ?? [];
+    const pnl = rows.reduce((a, r) => a + Number(r.realized_pnl_usd ?? 0), 0);
+    const fees = rows.reduce((a, r) => a + Number(r.fees_usd ?? 0), 0);
+    const wins = rows.filter((r) => Number(r.realized_pnl_usd ?? 0) > 0).length;
+    const best = rows.reduce<{ s: string; v: number } | null>((b, r) => (Number(r.realized_pnl_usd ?? 0) > (b?.v ?? 0) ? { s: String(r.symbol ?? "?"), v: Number(r.realized_pnl_usd) } : b), null);
+    const byRule = new Map<string, number>();
+    for (const r of rows) {
+      const rule = String(r.exit_reason ?? "outro").split(":")[0]!.trim();
+      byRule.set(rule, (byRule.get(rule) ?? 0) + 1);
+    }
+    const top = [...byRule.entries()].sort((a, b) => b[1] - a[1])[0];
+    const money = (v: number) => `${v >= 0 ? "+" : "−"}US$ ${Math.abs(v).toFixed(2)}`;
+    const body = rows.length
+      ? [
+          `${rows.length} operação(ões): ${wins} com lucro, ${rows.length - wins} com prejuízo.`,
+          `Resultado do dia: ${money(pnl)} (líquido de taxas). Taxas: US$ ${fees.toFixed(2)}.`,
+          best ? `Melhor: ${best.s} ${money(best.v)}.` : null,
+          top ? `Regra que mais vendeu: ${top[0]} (${top[1]}x).` : null,
+          `${open ?? 0} posição(ões) aberta(s) agora.`,
+        ]
+          .filter(Boolean)
+          .join(" ")
+      : `Nenhuma operação encerrada hoje. ${open ?? 0} posição(ões) aberta(s) agora.`;
+    await this.alert(pnl >= 0 ? "success" : "info", "DAILY_SUMMARY", "RESUMO DO DIA", body, { trades: rows.length, wins, pnl_usd: pnl, fees_usd: fees });
+  }
+
+  /** Recovers rent of recent closed positions whose token account is still open (dust, write-offs, missed closes). */
+  async sweepRent() {
+    if (!this.wallet?.ready) return;
+    const since = new Date(Date.now() - 7 * 86_400_000).toISOString();
+    const { data } = await this.db.from("positions").select("id").neq("mode", "paper").eq("status", "closed").is("rent_reclaimed_at", null).gte("closed_at", since).order("closed_at").limit(10);
+    for (const r of data ?? []) await this.reclaimRent(r.id as string);
+  }
+
   private feeUsd(fill: SwapFill): number | null {
     if (!fill.landed) return null;
     const sol = this.wallet?.solUsd;
@@ -899,9 +984,15 @@ export class Titan {
         .single();
       if (!order) return;
       await this.db.from("positions").update({ status: "closing" }).eq("id", id);
-      const fill = await this.exec!.swap(t.mint, USDC_MINT, sellQty, async (sig, meta) => {
-        await this.db.from("orders").update({ status: "submitted", signature: sig, quote: meta, attempts: 1 }).eq("id", order.id);
-      });
+      const fill = await this.exec!.swap(
+        t.mint,
+        USDC_MINT,
+        sellQty,
+        async (sig, meta) => {
+          await this.db.from("orders").update({ status: "submitted", signature: sig, quote: meta, attempts: 1 }).eq("id", order.id);
+        },
+        { urgent: isUrgentExit(reason) },
+      );
       await this.settleFees(fill, order.id as string);
       const feeUsd = this.feeUsd(fill);
 
@@ -974,7 +1065,7 @@ export class Titan {
       await this.event("execution", "order.finalized", label, { order_id: order.id, side: "sell", got_usd: got, realized_usd: realized, signature: fill.signature });
       this.log("info", closed ? "posição real encerrada" : "realização parcial real", { symbol: label, realized, reason });
       if (closed) {
-        void wallet.closeEmptyTokenAccounts(t.mint);
+        void this.reclaimRent(id);
         void this.ai
           .explainExit({ token: label, motivo_entrada: p.entry_reason, motivo_saida: reason, custo_usd: Number(p.cost_usd), resultado_liquido_usd: Number(totalRealized.toFixed(2)), aberta_em: p.opened_at, parciais: p.partials })
           .then(async (summary) => {

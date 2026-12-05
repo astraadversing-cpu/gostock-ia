@@ -374,6 +374,8 @@ if (titan && jupiter) {
   setTimeout(() => loop(() => titan.hunt(), 60_000, "titan.hunt"), 45_000);
   loop(() => titan.manage(), 30_000, "titan.manage");
   setTimeout(() => loop(() => titan.updateOutcomes(), 60_000, "titan.lab"), 20_000);
+  setTimeout(() => loop(() => titan.sweepRent(), 600_000, "titan.rent"), 90_000);
+  loop(() => titan.dailySummary(), 120_000, "titan.daily");
 } else {
   log("warn", "JUPITER_API_KEY ausente: Hunter, paper e execução desligados");
 }

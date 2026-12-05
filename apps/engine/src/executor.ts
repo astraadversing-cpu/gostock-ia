@@ -22,6 +22,14 @@ export interface SwapFill {
   landed: boolean;
 }
 
+/** Ceiling for priority fee + tips on routine swaps: 0.0001 SOL (≈ US$ 0.006). */
+export const MAX_ROUTINE_PRIORITY_LAMPORTS = 100_000;
+
+/** Exits that must land fast: no priority-fee cap. */
+export function isUrgentExit(reason: string): boolean {
+  return /emerg|stop|liquidez|crítico|compradores/i.test(reason);
+}
+
 export class Executor {
   private readonly jupiter: Jupiter;
   private readonly wallet: WalletService;
@@ -35,18 +43,26 @@ export class Executor {
    * One swap, at most one submission. `onSubmitted` persists the signature before the network sees it,
    * so a restart can always find out what happened.
    */
-  async swap(inputMint: string, outputMint: string, amountAtomic: string, onSubmitted: (signature: string | null, meta: Record<string, unknown>) => Promise<void>): Promise<SwapFill> {
+  async swap(
+    inputMint: string,
+    outputMint: string,
+    amountAtomic: string,
+    onSubmitted: (signature: string | null, meta: Record<string, unknown>) => Promise<void>,
+    opts: { urgent?: boolean } = {},
+  ): Promise<SwapFill> {
     const empty: SwapFill = { ok: false, signature: null, inputSpent: 0n, outputReceived: 0n, outputDecimals: null, solDelta: 0, error: null, landed: false };
     const kp = this.wallet.signer();
     const owner = kp.publicKey.toBase58();
     this.wallet.inFlight++;
     try {
-      const order = await this.jupiter.order(inputMint, outputMint, amountAtomic, owner);
+      // Owner rule (dez/2026): fees eat small positions. Routine swaps cap priority fee + tips;
+      // urgent exits (stops, emergencies) keep Jupiter's automatic fee so they land fast.
+      const order = await this.jupiter.order(inputMint, outputMint, amountAtomic, owner, opts.urgent ? undefined : MAX_ROUTINE_PRIORITY_LAMPORTS);
       const tx = VersionedTransaction.deserialize(Buffer.from(order.transaction, "base64"));
       tx.sign([kp]);
       const feePayerIsUs = tx.message.staticAccountKeys[0]?.toBase58() === owner;
       let signature = feePayerIsUs ? bs58.encode(tx.signatures[0]!) : null;
-      await onSubmitted(signature, { requestId: order.requestId, quotedOut: order.outAmount, router: order.router, feeBps: order.feeBps });
+      await onSubmitted(signature, { requestId: order.requestId, quotedOut: order.outAmount, router: order.router, feeBps: order.feeBps, feeLamports: order.feeLamports, urgent: Boolean(opts.urgent) });
 
       let exec: Awaited<ReturnType<Jupiter["execute"]>> | null = null;
       try {

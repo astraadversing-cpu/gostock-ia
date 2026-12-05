@@ -140,25 +140,24 @@ const pos = (over: Partial<OpenPosition> = {}): OpenPosition => ({
 });
 
 test("exit: initial stop, trailing, partials", () => {
-  // small position (US$ 2) so the US$ 2 profit target stays out of the way
-  const small = (over: Partial<OpenPosition> = {}) => pos({ costBasisUsd: 2, peakValueUsd: 2, ...over });
-  assert.equal(evaluateExit(small(), 1.78, token(), now).action, "exit");
-  assert.equal(evaluateExit(small(), 1.9, token(), now).action, "hold");
-  const p = evaluateExit(small(), 2.84, token(), now);
+  assert.equal(evaluateExit(pos(), 8.9, token(), now).action, "exit");
+  assert.equal(evaluateExit(pos(), 9.5, token(), now).action, "hold");
+  const p = evaluateExit(pos(), 14.2, token(), now);
   assert.equal(p.action, "partial");
-  // after a +60% peak, a fall to +44% hits the trailing stop (peak − 10%)
-  assert.equal(evaluateExit(small({ peakValueUsd: 3.2, partials: 1 }), 2.88, token(), now).action, "exit");
+  // after a +55% peak, a fall to +44% hits the trailing stop (peak − 10%)
+  assert.equal(evaluateExit(pos({ peakValueUsd: 15.5, partials: 1 }), 14.4, token(), now).action, "exit");
   // trailing never lets a +20% winner turn into a loss: floor at +2%
-  assert.equal(evaluateExit(small({ peakValueUsd: 2.42, partials: 0 }), 2.02, token(), now).action, "exit");
+  assert.equal(evaluateExit(pos({ peakValueUsd: 12.1, partials: 0 }), 10.1, token(), now).action, "exit");
 });
 
-test("exit: US$ 2 net profit target sells everything", () => {
-  const d = evaluateExit(pos(), 12.1, token(), now);
+test("exit: +60% net on what was invested sells everything", () => {
+  const d = evaluateExit(pos({ entryCostUsd: 10 }), 16.1, token(), now);
   assert.equal(d.action, "exit");
   assert.match((d as { reason: string }).reason, /lucro-alvo/);
-  // entry fee and earlier partial results count toward the target
-  assert.equal(evaluateExit(pos({ realizedUsd: -0.2 }), 12.1, token(), now).action, "hold");
-  assert.equal(evaluateExit(pos({ costBasisUsd: 1, peakValueUsd: 2.2, partials: 1, realizedUsd: 1.5 }), 1.6, token(), now).action, "exit");
+  // entry fee counts against the target
+  assert.equal(evaluateExit(pos({ entryCostUsd: 10, realizedUsd: -0.2, partials: 1 }), 16.1, token(), now).action, "hold");
+  // after a partial: remaining basis 6.67 of an entry of 10, 2 already realized → 2 + (11.8 − 6.67) = 7.13 ≥ 6
+  assert.equal(evaluateExit(pos({ costBasisUsd: 6.67, peakValueUsd: 11.8, entryCostUsd: 10, partials: 1, realizedUsd: 2 }), 11.8, token(), now).action, "exit");
 });
 
 test("exit: liquidity pull and new critical risk exit immediately", () => {
