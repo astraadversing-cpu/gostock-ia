@@ -133,6 +133,25 @@ const BAD_TYPES = new Set(["bot", "developer", "pool", "hacker", "spam_dusting",
 const BAD_TAGS = /bot|arbitrage|developer|pool|hacker|spam|exchange/i;
 /** Above this many trades per active day the wallet is a machine we cannot keep up with. */
 export const MAX_COPY_TRADES_PER_DAY = 150;
+/** Below this the wallet is a whale moving size now and then (stables, staked SOL), not a memecoin trader. */
+export const MIN_COPY_TRADES_PER_DAY = 5;
+
+/** Stablecoins, staked SOL and majors: big wallets move these around; not memecoin trades. */
+export function isNonMemeSymbol(symbol: string | null | undefined): boolean {
+  if (!symbol) return false;
+  const s = symbol.trim();
+  return /^(.*USD.*|USDC|USDT|USDe|USDG|PYUSD|EURC|.*SOL|INF|w?BTC|cbBTC|tBTC|w?ETH|JUP|JTO|PYTH|RAY|BONK)$/i.test(s);
+}
+
+/**
+ * Wallets whose observed swaps (last days) are mostly stables/staked SOL/majors are not copied.
+ * `events` = symbols of the wallet's recorded buys and sells.
+ */
+export function mostlyNonMeme(events: (string | null)[], minEvents = 3, maxShare = 0.6): boolean {
+  const known = events.filter((e): e is string => Boolean(e));
+  if (known.length < minEvents) return false;
+  return known.filter(isNonMemeSymbol).length / known.length >= maxShare;
+}
 
 function num(v: unknown): number | null {
   const n = typeof v === "string" ? Number(v) : v;
@@ -171,11 +190,12 @@ export function leaderFromEntry(e: unknown): (Omit<Leader, "realized30"> & { fla
 }
 
 /**
- * Owner rule (dez/2026): copy the traders with the most profit over the longest window available (90 days)
- * that are also profitable now ("em alta": positive in the last 30 days). Bots, devs, pools, arbitrage and
- * machines trading more than MAX_COPY_TRADES_PER_DAY are skipped.
+ * Owner rule (dez/2026): copy profitable traders over 90 days that are also profitable now ("em alta": positive in
+ * the last 30 days) AND actually trade memecoins: bots, devs, pools, arbitrage, machines above
+ * MAX_COPY_TRADES_PER_DAY, whales below MIN_COPY_TRADES_PER_DAY and wallets seen moving mostly stables/staked SOL
+ * (`exclude`) are skipped. Ranked by the last 30 days, so the ones in form now come first.
  */
-export function selectLeaders(top90: unknown[], top30: unknown[], max = 10): Leader[] {
+export function selectLeaders(top90: unknown[], top30: unknown[], max = 10, exclude: Set<string> = new Set()): Leader[] {
   const recent = new Map<string, number>();
   for (const e of top30) {
     const l = leaderFromEntry(e);
@@ -185,13 +205,14 @@ export function selectLeaders(top90: unknown[], top30: unknown[], max = 10): Lea
   for (const e of top90) {
     const l = leaderFromEntry(e);
     if (!l || l.flagged || l.realized90 <= 0) continue;
-    if (l.tradesPerDay > MAX_COPY_TRADES_PER_DAY) continue;
+    if (l.tradesPerDay > MAX_COPY_TRADES_PER_DAY || l.tradesPerDay < MIN_COPY_TRADES_PER_DAY) continue;
+    if (exclude.has(l.wallet)) continue;
     const r30 = recent.get(l.wallet);
     if (r30 == null || r30 <= 0) continue;
     const { flagged: _f, ...leader } = l;
     out.push({ ...leader, realized30: r30 });
   }
-  return out.sort((a, b) => b.realized90 - a.realized90).slice(0, max);
+  return out.sort((a, b) => b.realized30 - a.realized30 || b.realized90 - a.realized90).slice(0, max);
 }
 
 /** Share of the wallet's balance of `mint` that this transaction sold (0..1), from pre/post token balances. */

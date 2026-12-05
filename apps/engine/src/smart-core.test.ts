@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { classifyWallet, profileTrades, selectLeaders, soldFraction, tradeFromTx, WSOL_MINT, type Trade } from "./smart-core.ts";
+import { classifyWallet, isNonMemeSymbol, mostlyNonMeme, profileTrades, selectLeaders, soldFraction, tradeFromTx, WSOL_MINT, type Trade } from "./smart-core.ts";
 import type { ParsedTx } from "./solana.ts";
 
 const W = "Wa11et1111111111111111111111111111111111111";
@@ -89,4 +89,16 @@ test("stablecoin and staked-SOL swaps are not trades; memecoins bought with USDG
   assert.equal(t?.side, "buy");
   assert.equal(t?.mint, MEME);
   assert.ok(Math.abs((t?.sol ?? 0) - 5) < 1e-9);
+});
+
+test("copy trading: whales moving stables/staked SOL are not copied; ranking by the last 30 days", () => {
+  const e = (wallet: string, realized: number, trades: number) => ({ wallet, period: { realized, tradingDays: 60 }, counts: { trades }, identity: {} });
+  const top90 = [e("WHALE", 4_000_000, 120), e("STABLES", 900_000, 900), e("M1", 300_000, 900), e("M2", 200_000, 1200)];
+  const top30 = [e("WHALE", 900_000, 40), e("STABLES", 90_000, 300), e("M1", 10_000, 300), e("M2", 40_000, 400)];
+  const out = selectLeaders(top90, top30, 10, new Set(["STABLES"]));
+  assert.deepEqual(out.map((l) => l.wallet), ["M2", "M1"]); // WHALE trades 2/day; STABLES excluded; M2 better in 30d
+  assert.ok(isNonMemeSymbol("USDG") && isNonMemeSymbol("bbSOL") && isNonMemeSymbol("USDe") && !isNonMemeSymbol("PENGU") && !isNonMemeSymbol("Blep"));
+  assert.equal(mostlyNonMeme(["USDG", "USDG", "bbSOL", "PENGU"]), true);
+  assert.equal(mostlyNonMeme(["GEOD", "GEOD", null, "USDe"]), false);
+  assert.equal(mostlyNonMeme(["USDG", null]), false); // too few to judge
 });

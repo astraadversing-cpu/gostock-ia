@@ -18,6 +18,8 @@ export interface TokenState {
   riskCheckedAt: string | null;
   /** RugCheck's only "danger" is unlocked LP (see effectiveRisk): blocks new entries. */
   lpUnlocked?: boolean;
+  /** When the pool was created (DexScreener), for the unlocked-LP exception. */
+  pairCreatedAt?: string | null;
 }
 
 export interface HistoryPoint {
@@ -41,6 +43,8 @@ export interface Features {
   snapshotAgeS: number | null;
   riskLevel: TokenState["riskLevel"];
   lpUnlocked: boolean;
+  /** Pool age in hours (null = unknown). */
+  pairAgeH?: number | null;
   roundTripCost: number | null; // 0.03 = 3 %, from Jupiter quotes
 }
 
@@ -82,6 +86,7 @@ export function computeFeatures(t: TokenState, history: HistoryPoint[], now: num
     snapshotAgeS: t.snapshotAt ? Math.round((now - Date.parse(t.snapshotAt)) / 1000) : null,
     riskLevel: t.riskLevel,
     lpUnlocked: Boolean(t.lpUnlocked),
+    pairAgeH: t.pairCreatedAt ? Math.max(0, (now - Date.parse(t.pairCreatedAt)) / 3_600_000) : null,
     roundTripCost,
   };
 }
@@ -208,9 +213,10 @@ export function preQuoteVetoes(mint: string, f: Features, p: PortfolioState, l: 
   const v: string[] = [];
   if (f.riskLevel === "danger") v.push("RugCheck aponta risco crítico");
   if (f.riskLevel == null || f.riskLevel === "unknown") v.push("risco do token ainda não verificado");
-  // Owner rule (dez/2026): pools with unlocked LP can be drained by the creator at any time. Tried allowing them
-  // (half size + modo relâmpago) and lost NOF, SHKRELI and Vtrain to rugs the same night (Vtrain in 38 s). No entries.
-  if (f.lpUnlocked) v.push("liquidez do pool destravada (criador pode retirar a qualquer momento)");
+  // Owner rule (dez/2026): pools with unlocked LP can be drained by the creator at any time. Allowing all of them
+  // lost NOF, SHKRELI and Vtrain to rugs the same night (small, hours-old pools). Now only big, older pools pass
+  // (half size + modo relâmpago); small or young ones stay blocked.
+  if (f.lpUnlocked && !unlockedLpAllowed(f)) v.push(`liquidez do pool destravada (só libera com pool de US$ ${UNLOCKED_LP.minLiquidityUsd / 1000} mil e ${UNLOCKED_LP.minPairAgeH} h de vida)`);
   if ((f.liquidityUsd ?? 0) < ENTRY_GATES.minLiquidityUsd) v.push(`liquidez abaixo de US$ ${ENTRY_GATES.minLiquidityUsd / 1000} mil`);
   if (f.snapshotAgeS == null || f.snapshotAgeS > ENTRY_GATES.maxSnapshotAgeS) v.push("dados de mercado desatualizados");
   if (f.extension != null && f.extension > ENTRY_GATES.maxExtension) v.push(`preço mais de ${Math.round(ENTRY_GATES.maxExtension * 100)}% acima da média da última hora`);
@@ -280,6 +286,16 @@ export interface OpenPosition {
  */
 export const FLASH_EXIT = { takeProfitPct: 0.1, maxHoldMin: 20 };
 
+/** Unlocked LP is accepted only on pools this big and this old (owner choice, dez/2026). */
+export const UNLOCKED_LP = { minLiquidityUsd: 100_000, minPairAgeH: 24 };
+
+export function unlockedLpAllowed(f: Pick<Features, "liquidityUsd" | "pairAgeH">): boolean {
+  return (f.liquidityUsd ?? 0) >= UNLOCKED_LP.minLiquidityUsd && (f.pairAgeH ?? 0) >= UNLOCKED_LP.minPairAgeH;
+}
+
+/** Copy trades: also leave at the profit target or after this long, even if the copied trader keeps holding. */
+export const COPY_MAX_HOLD_H = 6;
+
 /** Copy trades: trailing distance from the peak before we leave on our own (the trader usually exits first). */
 export const COPY_TRAIL = 0.3;
 
@@ -306,13 +322,7 @@ export function evaluateExit(pos: OpenPosition, valueUsd: number, t: TokenState,
   if (t.liquidityUsd != null && t.liquidityUsd < 0.8 * pos.entryLiquidityUsd) return { action: "exit", reason: "liquidez caiu mais de 20% desde a entrada", stopRet };
   const invested = pos.entryCostUsd && pos.entryCostUsd > 0 ? pos.entryCostUsd : pos.costBasisUsd;
   const netProfit = (pos.realizedUsd ?? 0) + valueUsd - pos.costBasisUsd;
-  // Copy trades: the trader decides when to take profit (we sell when they sell). We only keep the
-  // protective exits: risk/liquidity above, the initial stop, and a wide trailing (30% off the peak).
-  if (pos.copied) {
-    const copyStop = trailing ? peakRet - Math.max(COPY_TRAIL, pos.stopDistance) : -pos.stopDistance;
-    if (ret <= copyStop) return { action: "exit", reason: trailing ? "cópia: proteção de lucro (caiu 30% do pico)" : "cópia: stop inicial atingido", stopRet: copyStop };
-    return { action: "hold", stopRet: copyStop };
-  }
+  // Unlocked LP (copies included): small and fast — the creator can pull the pool at any time.
   if (pos.lpUnlocked && invested > 0) {
     if (netProfit / invested >= FLASH_EXIT.takeProfitPct) {
       return { action: "exit", reason: `modo relâmpago: lucro de +${Math.round((netProfit / invested) * 100)}% (+US$ ${netProfit.toFixed(2)}) garantido antes do criador poder tirar a liquidez`, stopRet };
@@ -320,6 +330,20 @@ export function evaluateExit(pos: OpenPosition, valueUsd: number, t: TokenState,
     if ((now - Date.parse(pos.openedAt)) / 60_000 >= FLASH_EXIT.maxHoldMin) {
       return { action: "exit", reason: `modo relâmpago: ${FLASH_EXIT.maxHoldMin} min na posição (liquidez destravada)`, stopRet };
     }
+  }
+  // Copy trades: the trader decides when to take profit (we sell when they sell). We only keep the
+  // protective exits: risk/liquidity above, the initial stop, and a wide trailing (30% off the peak).
+  if (pos.copied) {
+    // Owner rule (dez/2026): copies also take the +60% target and leave after 6 h, without waiting for the trader.
+    if (invested > 0 && netProfit / invested >= TAKE_PROFIT_PCT) {
+      return { action: "exit", reason: `cópia: lucro-alvo atingido +${Math.round((netProfit / invested) * 100)}% (+US$ ${netProfit.toFixed(2)})`, stopRet };
+    }
+    if ((now - Date.parse(pos.openedAt)) / 3_600_000 >= COPY_MAX_HOLD_H) {
+      return { action: "exit", reason: `cópia: tempo máximo de ${COPY_MAX_HOLD_H} h (${netProfit >= 0 ? "+" : "−"}US$ ${Math.abs(netProfit).toFixed(2)})`, stopRet };
+    }
+    const copyStop = trailing ? peakRet - Math.max(COPY_TRAIL, pos.stopDistance) : -pos.stopDistance;
+    if (ret <= copyStop) return { action: "exit", reason: trailing ? "cópia: proteção de lucro (caiu 30% do pico)" : "cópia: stop inicial atingido", stopRet: copyStop };
+    return { action: "hold", stopRet: copyStop };
   }
   if (invested > 0 && netProfit / invested >= TAKE_PROFIT_PCT) {
     return { action: "exit", reason: `lucro-alvo atingido: +${Math.round((netProfit / invested) * 100)}% (+US$ ${netProfit.toFixed(2)}, meta +${Math.round(TAKE_PROFIT_PCT * 100)}%)`, stopRet };

@@ -33,7 +33,7 @@ type Log = (level: "info" | "warn" | "error", msg: string, extra?: Record<string
 
 const PAPER_FEE_PER_SWAP_USD = 0.02; // estimated network + priority fee per swap (quotes exclude it)
 const RECORD_MIN_SCORE = 50;
-const TOKEN_COLS = "mint,symbol,price_usd,liquidity_usd,volume_m5,volume_h1,buys_m5,sells_m5,change_m5,change_h1,market_cap_usd,snapshot_at,risk_level,risk_checked_at,risk_flags";
+const TOKEN_COLS = "mint,symbol,pair_created_at,price_usd,liquidity_usd,volume_m5,volume_h1,buys_m5,sells_m5,change_m5,change_h1,market_cap_usd,snapshot_at,risk_level,risk_checked_at,risk_flags";
 /** Filter lab: candidates at or above this score get their price followed for 60 min. */
 const TRACK_MIN_SCORE = 65; // below this an analysis is counted, not stored
 const MAX_QUOTED_PER_CYCLE = 3;
@@ -477,7 +477,8 @@ export class Titan {
       // Big wallets also move staked SOL and stablecoins (e.g. bbSOL → SOL). That is not a memecoin trade.
       if (isNotMemecoin(e.mint, (row.symbol as string) ?? null, t.priceUsd, this.wallet?.solUsd ?? null)) reasons.unshift("token de staking ou estável, não é memecoin");
       const stopDistance = initialStopDistance(null);
-      const sizeUsd = reasons.length ? 0 : positionSize(portfolio, limits, f.liquidityUsd ?? 0, stopDistance);
+      // Unlocked LP (only big, older pools get past the veto): half size, like the Hunter's own entries.
+      const sizeUsd = reasons.length ? 0 : Math.floor(positionSize(portfolio, limits, f.liquidityUsd ?? 0, stopDistance) * (f.lpUnlocked ? 0.5 : 1) * 100) / 100;
       if (!reasons.length && sizeUsd < 1) reasons.push("tamanho de posição abaixo de US$ 1");
       let rt: Awaited<ReturnType<Jupiter["roundTrip"]>> | null = null;
       if (!reasons.length) {
@@ -1449,6 +1450,7 @@ function toState(r: Record<string, unknown>): TokenState {
     riskLevel: risk.level,
     lpUnlocked: risk.lpUnlocked,
     riskCheckedAt: (r.risk_checked_at as string) ?? null,
+    pairCreatedAt: (r.pair_created_at as string) ?? null,
   };
 }
 

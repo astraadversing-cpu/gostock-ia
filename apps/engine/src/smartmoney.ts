@@ -9,7 +9,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Analyst } from "./ai.ts";
 import type { MarketCollector } from "./market.ts";
 import type { SolanaRpc } from "./solana.ts";
-import { classifyWallet, profileTrades, selectLeaders, soldFraction, tradeFromTx, type Trade } from "./smart-core.ts";
+import { classifyWallet, mostlyNonMeme, profileTrades, selectLeaders, soldFraction, tradeFromTx, type Trade } from "./smart-core.ts";
 import { Source } from "./http.ts";
 import { sleep } from "./solana.ts";
 
@@ -19,6 +19,8 @@ const MAX_WATCHED = 25;
 /** Copy trading: how many top traders are copied, and how often the leaderboard is refreshed. */
 const MAX_COPIED = 10;
 const LEADERS_REFRESH_MS = 20 * 3_600_000;
+/** Version of the leader selection rule; changing it refreshes the copied list on the next check. */
+const LEADERS_RULE = "memecoin-v2";
 const TRACKER = "https://data.solanatracker.io";
 const MIN_EARLY_BUY_SOL = 0.05;
 /** Daily ceiling of parsed transactions for discovery + profiling (protects the free Helius quota). */
@@ -103,10 +105,19 @@ export class SmartMoney {
       this.tracker = new Source("solanatracker", 400, 20_000, { "x-api-key": key });
       this.stats.leadersError = null;
     }
-    const { data: cfg } = await this.db.from("app_config").select("value").eq("key", "copy_leaders_at").maybeSingle();
+    const { data: cfgs } = await this.db.from("app_config").select("key,value").in("key", ["copy_leaders_at", "copy_leaders_rule"]);
+    const cfg = cfgs?.find((c) => c.key === "copy_leaders_at");
+    const rule = cfgs?.find((c) => c.key === "copy_leaders_rule")?.value;
     const last = cfg?.value ? Date.parse(cfg.value as string) : 0;
     this.stats.leadersAt = last ? new Date(last).toISOString() : null;
+    // A new selection rule refreshes the list at once instead of waiting for the daily refresh.
+    if (rule !== LEADERS_RULE) force = true;
     if (!force && last && Date.now() - last < LEADERS_REFRESH_MS) return;
+    // Wallets seen moving mostly stables / staked SOL / majors in the last 7 days are not memecoin traders.
+    const { data: seen } = await this.db.from("smart_buys").select("wallet,symbol").gte("at", new Date(Date.now() - 7 * 86_400_000).toISOString()).limit(5000);
+    const byWallet = new Map<string, (string | null)[]>();
+    for (const r of seen ?? []) byWallet.set(r.wallet as string, [...(byWallet.get(r.wallet as string) ?? []), (r.symbol as string | null) ?? null]);
+    const exclude = new Set([...byWallet.entries()].filter(([, ev]) => mostlyNonMeme(ev)).map(([w]) => w));
     const q = (days: number, minTrades: number, minDays: number, extra = "") =>
       `${TRACKER}/v2/pnl/leaderboard/top?days=${days}&sort=realized&direction=desc&limit=100&excludeArbitrage=true&minTrades=${minTrades}&minDays=${minDays}&minInvested=100${extra}`;
     // Paginated: top 200 of 90 days, and the top 500 of the last 30 days to tell who is still profitable
@@ -135,7 +146,7 @@ export class SmartMoney {
       this.log("warn", "falha ao buscar ranking de traders", { error: this.stats.leadersError });
       return;
     }
-    const leaders = selectLeaders(top90, top30, MAX_COPIED);
+    const leaders = selectLeaders(top90, top30, MAX_COPIED, exclude);
     if (!leaders.length) {
       this.stats.leadersError = `ranking sem traders elegíveis (90d: ${top90.length}, 30d: ${top30.length})`;
       return;
@@ -144,7 +155,10 @@ export class SmartMoney {
     const keep = new Set(leaders.map((l) => l.wallet));
     const { data: old } = await this.db.from("smart_wallets").select("address").eq("status", "copy");
     for (const o of old ?? []) {
-      if (!keep.has(o.address as string)) await this.db.from("smart_wallets").update({ status: "candidate", reason: "saiu do top de lucro", updated_at: now }).eq("address", o.address);
+      if (!keep.has(o.address as string)) {
+        const why = exclude.has(o.address as string) ? "movimenta mais stablecoin/SOL em staking que memecoin" : "saiu do top (lucro, ritmo de trades ou memecoin)";
+        await this.db.from("smart_wallets").update({ status: "candidate", reason: why, updated_at: now }).eq("address", o.address);
+      }
     }
     for (const l of leaders) {
       await this.db.from("smart_wallets").upsert(
@@ -153,7 +167,7 @@ export class SmartMoney {
           status: "copy",
           source: "leaderboard",
           display_name: l.name,
-          reason: `top lucro 90d: US$ ${Math.round(l.realized90).toLocaleString("pt-BR")} · 30d: US$ ${Math.round(l.realized30).toLocaleString("pt-BR")}`,
+          reason: `trader de memecoin: lucro 30d US$ ${Math.round(l.realized30).toLocaleString("pt-BR")} · 90d US$ ${Math.round(l.realized90).toLocaleString("pt-BR")} · ${Math.round(l.tradesPerDay)} trades/dia`,
           realized_usd_90d: l.realized90,
           realized_usd_30d: l.realized30,
           win_rate: l.winRate,
@@ -165,7 +179,10 @@ export class SmartMoney {
         { onConflict: "address" },
       );
     }
-    await this.db.from("app_config").upsert({ key: "copy_leaders_at", value: now, updated_at: now });
+    await this.db.from("app_config").upsert([
+      { key: "copy_leaders_at", value: now, updated_at: now },
+      { key: "copy_leaders_rule", value: LEADERS_RULE, updated_at: now },
+    ]);
     this.stats.leadersAt = now;
     this.stats.leadersError = null;
     this.log("info", "traders para copiar atualizados", { count: leaders.length, top: leaders[0]?.name ?? leaders[0]?.wallet.slice(0, 6) });
