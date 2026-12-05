@@ -1,0 +1,113 @@
+"use client";
+
+import { useActionState, useState, useTransition } from "react";
+import { Power, X } from "lucide-react";
+import { useStatus } from "@/components/status-provider";
+import { closePumpPosition, requestPumpWithdrawal, setPumpEnabled, type ActionState } from "./actions";
+
+function Msg({ s }: { s: ActionState }) {
+  if (!s.message) return null;
+  return <p className={`text-[12px] mt-2 ${s.ok ? "text-[#1fd17a]" : "text-[#ff8a95]"}`}>{s.message}</p>;
+}
+
+/** On/off switch of the room's robot. Turning it off never sells: open positions stay protected. */
+export function PumpToggle({ initial }: { initial: boolean }) {
+  const { data, refresh, cue } = useStatus();
+  const live = data?.pump?.enabled ?? initial;
+  const [msg, setMsg] = useState<ActionState>({});
+  const [busy, start] = useTransition();
+  const [confirming, setConfirming] = useState(false);
+
+  const apply = (on: boolean) =>
+    start(async () => {
+      const r = await setPumpEnabled(on);
+      setMsg(r);
+      setConfirming(false);
+      cue(on ? "bot_start" : "bot_stop", "system");
+      await refresh();
+    });
+
+  return (
+    <div>
+      {!live && confirming ? (
+        <div className="rounded-xl border border-[#f5a524]/40 bg-[#f5a524]/5 p-3 text-[12px] space-y-3">
+          <p>
+            Memecoins da pump.fun são <b>altíssimo risco</b>: a maioria vai a zero em minutos e golpes são comuns. O robô usa só o saldo desta sala, até 20% por operação, no máximo 3
+            posições, e pausa no dia se perder 35%. Mesmo assim, pode perder o valor depositado aqui.
+          </p>
+          <div className="flex gap-2">
+            <button className="btn-primary flex-1" disabled={busy} onClick={() => apply(true)}>
+              {busy ? "Ligando…" : "Entendi, ligar"}
+            </button>
+            <button className="btn-ghost !border-line" onClick={() => setConfirming(false)}>
+              Cancelar
+            </button>
+          </div>
+        </div>
+      ) : (
+        <button
+          className={`w-full inline-flex items-center justify-center gap-2 ${live ? "btn-ghost !border-[#ff4d5e]/50 text-[#ff8a95]" : "btn-primary"}`}
+          disabled={busy}
+          onClick={() => (live ? apply(false) : setConfirming(true))}
+        >
+          <Power size={16} /> {busy ? "Enviando…" : live ? "DESLIGAR ROBÔ PUMP" : "LIGAR ROBÔ PUMP"}
+        </button>
+      )}
+      <Msg s={msg} />
+    </div>
+  );
+}
+
+export function ClosePosition({ id, label }: { id: string | null; label?: string }) {
+  const [msg, setMsg] = useState<ActionState>({});
+  const [busy, start] = useTransition();
+  const [sure, setSure] = useState(false);
+  return (
+    <div className="inline-flex flex-col items-end">
+      <button
+        className={`btn-ghost !h-8 !px-3 text-[12px] inline-flex items-center gap-1 ${sure ? "!border-[#ff4d5e]/60 text-[#ff8a95]" : "!border-line"}`}
+        disabled={busy}
+        onClick={() => {
+          if (!sure) {
+            setSure(true);
+            setTimeout(() => setSure(false), 4000);
+            return;
+          }
+          start(async () => setMsg(await closePumpPosition(id)));
+        }}
+      >
+        <X size={13} /> {busy ? "Vendendo…" : sure ? "Confirmar venda" : label ?? "Encerrar"}
+      </button>
+      {msg.message && <span className={`text-[11px] mt-1 ${msg.ok ? "text-[#1fd17a]" : "text-[#ff8a95]"}`}>{msg.message}</span>}
+    </div>
+  );
+}
+
+export function PumpWithdrawForm({ disabled }: { disabled: boolean }) {
+  const [state, action, pending] = useActionState(requestPumpWithdrawal, {});
+  return (
+    <form action={action} className="space-y-3">
+      <div className="grid grid-cols-[110px_1fr] gap-2">
+        <label className="field">
+          <span>Ativo</span>
+          <select name="asset" className="h-11 rounded-xl bg-graphite-2 border border-line px-3 text-[16px]">
+            <option value="USDC">USDC</option>
+            <option value="SOL">SOL</option>
+          </select>
+        </label>
+        <label className="field">
+          <span>Valor</span>
+          <input name="amount" inputMode="decimal" placeholder="0,00" required />
+        </label>
+      </div>
+      <label className="field">
+        <span>Código 2FA</span>
+        <input name="code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} placeholder="000000" required />
+      </label>
+      <button className="btn-primary w-full" disabled={pending || disabled}>
+        {pending ? "Enviando…" : "SACAR DA SALA PUMP"}
+      </button>
+      <Msg s={state} />
+    </form>
+  );
+}

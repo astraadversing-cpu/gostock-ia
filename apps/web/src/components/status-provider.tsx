@@ -40,6 +40,22 @@ export interface StatusPayload {
   approvals?: Approval[];
   wallet?: WalletSummary | null;
   activity?: ActivityRow[];
+  pump?: PumpSummary | null;
+}
+
+/** Sala Pump: its own wallet and books (never mixed with the main wallet). */
+export interface PumpSummary {
+  enabled: boolean;
+  availableUsdc: number;
+  availableSol: number;
+  withdrawingUsdc: number;
+  withdrawingSol: number;
+  positionsCostUsd: number;
+  positionsValueUsd: number;
+  openPositions: number;
+  realizedUsd: number;
+  depositedUsdc: number;
+  depositedSol: number;
 }
 
 export interface WalletSummary {

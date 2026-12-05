@@ -15,7 +15,7 @@ export type CommandType =
   | "APPROVE_ORDER"
   | "REJECT_ORDER"
   | "CONVERT_SOL"
-  | "BINARY_TRANSFER";
+  | "PUMP_CLOSE";
 
 /** Status labels shown in the terminal (spec: BOT ONLINE, MONITORING MARKET, ...). */
 export type BotStatus =
@@ -101,8 +101,8 @@ export interface WorkerInfo {
     copy?: { copied: number; skipped: number; lastSkip: string | null; lastLatencyMs: number | null } | null;
   };
   earn?: EarnInfo;
-  /** Opções binárias na Deriv (sala separada; dinheiro fica na conta da Deriv). */
-  binary?: BinaryInfo;
+  /** Sala Pump: memecoins recém-lançadas na pump.fun, com carteira e saldo próprios. */
+  pump?: PumpInfo;
   /** Reference prices for display. Null when the source is unavailable — never invented. */
   fx?: { usd_brl: number | null; sol_usd: number | null; at: string | null; source: string };
 }
@@ -121,50 +121,7 @@ export interface EarnInfo {
   last_error: string | null;
 }
 
-export interface BinaryInfo {
-  /** sem_credenciais: Deriv not connected yet · conectando · conectado · erro */
-  state: "sem_credenciais" | "conectando" | "conectado" | "erro";
-  enabled: boolean;
-  account_id: string | null;
-  account_type: "real" | "demo" | null;
-  currency: string | null;
-  balance: number | null;
-  balance_at: string | null;
-  open: number;
-  today: { trades: number; wins: number; losses: number; profit: number };
-  /** Why new entries are on hold while the robot is on (limits, AI down…). Null = free to trade. */
-  paused: string | null;
-  last_decision: { at: string; text: string } | null;
-  last_error: string | null;
-  ai: string | null;
-  /** Options accounts Deriv returned for this token (ids and balances only), to show which one the robot uses. */
-  accounts?: { id: string; type: string; status: string; currency: string; balance: number }[];
-  /** Deriv wallets (where deposits land) and their balances per currency. Null when the token lacks the Payments scope. */
-  wallets?: { id: string; type: string; balances: Record<string, number>; total_usd?: number | null }[] | null;
-  /** Older Options accounts (e.g. CR…) that the new API lists separately. */
-  legacy?: { id: string; currency: string; balance: number }[] | null;
-  /** Raw (truncated) API answers, ids and balances only, for diagnosing formats. */
-  wallets_raw?: string | null;
-  legacy_raw?: string | null;
-  /** Trader desk: live chart, the analyst's lines, active setup and thought. */
-  desk?: {
-    symbol: string;
-    candles: [number, number, number, number, number][]; // epoch, open, high, low, close
-    lines: { kind: string; from: [number, number]; to: [number, number]; label: string }[];
-    thought: string | null;
-    strategy: string | null;
-    mode: "favor" | "contra" | null;
-    at: string;
-    entry: { dir: "CALL" | "PUT"; epoch: number; expiry: number; spot: number; strategy: string; mode: "favor" | "contra" } | null;
-    last_result: { won: boolean; profit: number; at: string } | null;
-  } | null;
-  /** Scoreboard of every strategy × mode on its recent results. */
-  board?: { arm: string; name: string; mode: "favor" | "contra"; n: number; wins: number; profit: number; status: string }[];
-  /** Diagnostic: what the classic Deriv WebSocket API sees for this token (ids and balances only). */
-  legacy_probe?: string | null;
-  /** "sem_permissao" when the token has no Payments scope. */
-  wallets_error?: string | null;
-}
+import type { PumpInfo } from "./pump.ts";
 
 export type EngineModule = "market" | "hunter" | "risk" | "execution" | "wallet" | "ai";
 
@@ -264,3 +221,4 @@ export function validateNewPassword(pw: string): string | null {
 export * from "./prefs.ts";
 export * from "./market.ts";
 export * from "./hunter.ts";
+export * from "./pump.ts";

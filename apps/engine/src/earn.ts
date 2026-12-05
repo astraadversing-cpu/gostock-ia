@@ -1,6 +1,6 @@
 // Rendimento do saldo parado (Jupiter Lend Earn, USDC).
 // Owner rule (dez/2026): 50% of the free USDC stays ready for the robot; the rest earns interest.
-// When the robot, a withdrawal or a send to Deriv needs more than is free, the needed part is pulled back first.
+// When the robot, a withdrawal needs more than is free, the needed part is pulled back first.
 //
 // Ledger: "earn" holds what is in the vault (principal + interest marked to market).
 // Interest is booked against "interest" (negative = income), so every posting stays balanced.
@@ -67,7 +67,7 @@ export class Earn {
 
   /**
    * Makes sure `need` USDC is free in the wallet, pulling the difference out of the vault.
-   * Used before robot buys, withdrawals and sends to Deriv. Returns whether it is free now.
+   * Used before robot buys and withdrawals. Returns whether it is free now.
    */
   async ensureLiquid(need: number, why: string): Promise<boolean> {
     if (!this.wallet.ready) return false;

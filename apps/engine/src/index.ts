@@ -10,15 +10,15 @@ import { Analyst } from "./ai.ts";
 import { Jupiter } from "./jupiter.ts";
 import { Titan } from "./titan.ts";
 import { SolanaRpc } from "./solana.ts";
-import { WalletService } from "./wallet.ts";
+import { PUMP_BOOK, WalletService } from "./wallet.ts";
 import { Executor } from "./executor.ts";
 import { Source } from "./http.ts";
 import { Pusher } from "./push.ts";
 import { SmartMoney } from "./smartmoney.ts";
-import { BinaryTrader } from "./binary.ts";
+import { PumpRoom } from "./pump.ts";
 import { Earn } from "./earn.ts";
 
-const VERSION = "0.9.0";
+const VERSION = "1.0.0";
 const WORKER_ID = process.env.WORKER_ID ?? "engine-1";
 const COMMAND_POLL_MS = 2_000;
 
@@ -64,8 +64,10 @@ if (earn) {
   wallet.ensureLiquid = (usd, why) => earn.ensureLiquid(usd, why);
   if (titan) titan.ensureLiquid = (usd, why) => earn.ensureLiquid(usd, why);
 }
-// Opções binárias (Deriv): own AI budget so it never competes with the Hunter; starts with the robot OFF.
-const binary = new BinaryTrader(supabase, new Analyst(process.env.OPENAI_API_KEY), (level, msg, extra) => log(level, msg, extra));
+// Sala Pump: fresh pump.fun memecoins with its OWN wallet, ledger and AI budget; starts with the robot OFF.
+const pumpWallet = new WalletService(supabase, rpc, (level, msg, extra) => log(level, msg, extra), undefined, PUMP_BOOK);
+const pumpAnalyst = new Analyst(process.env.OPENAI_API_KEY);
+const pump = jupiter ? new PumpRoom(supabase, jupiter, pumpAnalyst, pumpWallet, new Executor(jupiter, pumpWallet), (level, msg, extra) => log(level, msg, extra)) : null;
 const fxSource = new Source("fx", 2_000, 8_000);
 const fx: NonNullable<WorkerInfo["fx"]> = { usd_brl: null, sol_usd: null, at: null, source: "AwesomeAPI (USD-BRL) · Jupiter (SOL)" };
 let lastError: string | null = null;
@@ -112,7 +114,7 @@ async function beat(status: string) {
     protecting: (titan?.openPositions ?? 0) > 0,
     wallet: wallet.info(),
     smart: { ...smart.stats, copy: titan?.copyStats ?? null },
-    binary: binary.info,
+    pump: pump?.info(),
     earn: earn?.info,
     fx,
     last_error: lastError && Date.now() - lastErrorAt < 600_000 ? lastError : null,
@@ -206,7 +208,7 @@ async function processCommands() {
 }
 
 // Commands that move money run in the background so STOP_BOT is never queued behind a swap.
-const ASYNC_COMMANDS = new Set(["APPROVE_ORDER", "REJECT_ORDER", "CLOSE_POSITION", "CLOSE_ALL", "CONVERT_SOL", "BINARY_TRANSFER"]);
+const ASYNC_COMMANDS = new Set(["APPROVE_ORDER", "REJECT_ORDER", "CLOSE_POSITION", "CLOSE_ALL", "CONVERT_SOL", "PUMP_CLOSE"]);
 const runningAsync = new Set<string>();
 
 async function runAsyncCommand(cmd: CommandRow) {
@@ -216,10 +218,8 @@ async function runAsyncCommand(cmd: CommandRow) {
   runningAsync.add(cmd.id);
   let outcome: { ok: boolean; message: string };
   try {
-    if (cmd.type === "BINARY_TRANSFER") {
-      const d = cmd.payload?.direction === "to_wallet" ? "to_wallet" : "to_options";
-      outcome = await binary.transfer(Number(cmd.payload?.amount), d);
-      if (outcome.ok) await supabase.from("alerts").insert({ user_id: cmd.user_id, level: "success", type: "DEPOSIT_CONFIRMED", title: "Binárias: transferência feita", body: outcome.message, data: {} });
+    if (cmd.type === "PUMP_CLOSE") {
+      outcome = pump ? await pump.close(cmd.payload?.position_id ? String(cmd.payload.position_id) : null) : { ok: false, message: "Sala Pump indisponível (Jupiter ausente)" };
     } else if (!titan) outcome = { ok: false, message: "Titan indisponível (Jupiter ausente)" };
     else if (cmd.type === "APPROVE_ORDER") outcome = await titan.approve(String(cmd.payload?.order_id));
     else if (cmd.type === "REJECT_ORDER") outcome = await titan.reject(String(cmd.payload?.order_id));
@@ -264,6 +264,7 @@ async function refreshFx() {
       if (lamportsPerUsd > 0) {
         fx.sol_usd = 1e9 / lamportsPerUsd;
         wallet.solUsd = fx.sol_usd;
+        pumpWallet.solUsd = fx.sol_usd;
         smart.solUsd = fx.sol_usd;
       }
     } catch (e) {
@@ -311,7 +312,7 @@ loop(processCommands, COMMAND_POLL_MS, "commands");
 loop(() => market.discover(), 60_000, "market.discover");
 setTimeout(() => loop(() => market.snapshot(), 60_000, "market.snapshot"), 15_000);
 setTimeout(() => loop(() => market.checkRisk(), 20_000, "market.risk"), 30_000);
-loop(() => market.flushSourceStats([analyst.source, rpc.source, fxSource, ...market.copySources, ...(smart.trackerSource ? [smart.trackerSource] : []), ...(jupiter ? [jupiter.source] : [])]), 30_000, "market.sources");
+loop(() => market.flushSourceStats([analyst.source, rpc.source, fxSource, ...market.copySources, ...(pump ? pump.sourceList : []), ...(smart.trackerSource ? [smart.trackerSource] : []), ...(jupiter ? [jupiter.source] : [])]), 30_000, "market.sources");
 // Lock-screen notifications (Web Push) for every new alert
 const pusher = new Pusher(supabase, (level, msg, extra) => log(level, msg, extra));
 try {
@@ -355,6 +356,7 @@ async function statusNote() {
     `Hunter ${analyzed} análises/10 min · Risco ok · IA ${analyst.enabled ? "ativa" : "fora"} · Execução ${modules?.execution ? "pronta" : "fora"}`,
     `Patrimônio ${equity} · carteira ${wallet.reconciled ? "conferida" : "conferindo"}`,
     ...(smart.stats.enabled ? [`Smart money: ${smart.stats.watching} carteiras vigiadas · ${smart.stats.buysToday} compras delas hoje`] : []),
+    ...(pump ? [`Sala Pump ${pump.info().enabled ? "ligada" : "desligada"} · ${pump.info().open} posição(ões) · hoje ${pump.info().entered_today} entrada(s)${pump.info().blocked && pump.info().enabled ? ` · em espera: ${pump.info().blocked}` : ""}`] : []),
   ];
   const ok = issues.length === 0;
   await pusher.sendStatus(owner, {
@@ -385,6 +387,22 @@ if (wallet.address) {
   }, 30_000, "wallet.sync");
 }
 if (wallet.ready) loop(() => wallet.processWithdrawals(), 20_000, "wallet.withdrawals");
+// Sala Pump custody: its own wallet (created on first start), deposits, reconciliation and withdrawals.
+try {
+  await pumpWallet.init();
+} catch (e) {
+  pumpWallet.status = "error";
+  lastError = `pump.wallet: ${(e as Error).message}`;
+  noteFailure("pump.wallet");
+  log("error", "falha ao iniciar a carteira da Sala Pump", { error: (e as Error).message });
+}
+if (pumpWallet.address) {
+  loop(async () => {
+    await pumpWallet.syncDeposits();
+    await pumpWallet.refresh();
+  }, 30_000, "pump.wallet.sync");
+}
+if (pumpWallet.ready) loop(() => pumpWallet.processWithdrawals(), 20_000, "pump.wallet.withdrawals");
 // Stage 4: Hunter + paper trading (only when the owner turns the bot on, mode paper)
 await analyst.init();
 modules.ai = analyst.enabled;
@@ -412,15 +430,17 @@ if (smart.stats.enabled) {
 }
 // Rendimento: first run 90 s after start (wallet reconciled), then every minute.
 if (earn && wallet.ready) setTimeout(() => loop(() => earn.tick(), 60_000, "earn"), 90_000);
-// A Deriv balance change is published right away (throttled), so the app shows it live.
-let lastBinaryBeat = 0;
-binary.onChange = () => {
-  if (Date.now() - lastBinaryBeat < 3_000) return;
-  lastBinaryBeat = Date.now();
-  void beat("running");
-};
-// Opções binárias: connection/balance always (when credentials exist); trading only when switched on in the app.
-setTimeout(() => loop(() => binary.tick(), 10_000, "binary"), 20_000);
+// Sala Pump: live launch feed always; entries only while the owner keeps the robot on; exits always protected.
+if (pump) {
+  await pumpAnalyst.init();
+  await pump.recoverInterrupted().catch((e) => log("error", "sala pump: falha na recuperação de ordens", { error: (e as Error).message }));
+  pump.startFeed();
+  setTimeout(() => loop(() => pump.hunt(), 30_000, "pump.hunt"), 60_000);
+  loop(() => pump.manage(), 15_000, "pump.manage");
+  setTimeout(() => loop(() => pump.convertSol(), 60_000, "pump.convert"), 90_000);
+  setTimeout(() => loop(() => pump.discoverFallback(), 120_000, "pump.discover"), 120_000);
+  setTimeout(() => loop(() => pump.pruneHistory(), 3_600_000, "pump.prune"), 300_000);
+}
 // First status note 2 min after start (agents warmed up), then every 10 min.
 setTimeout(() => loop(statusNote, 600_000, "status.note"), 120_000);
 // While OpenAI keeps failing (e.g. no credits), re-test every 5 min so the app shows when it is back.

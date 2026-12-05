@@ -1,0 +1,118 @@
+"use client";
+
+import type { CoreState } from "@gostock/core";
+import { AICore } from "@/components/ai-core";
+import { AnimatedNumber } from "@/components/animated-number";
+import { useStatus } from "@/components/status-provider";
+import { timeAgo } from "@/components/ui";
+
+const usd = (v: number) => `US$ ${v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const tone = (v: number) => (v > 0 ? "text-[#1fd17a]" : v < 0 ? "text-[#ff6b7a]" : "text-muted");
+
+/** Live balance of the Sala Pump wallet (its own books) + the room's AI core, like the home screen. */
+export function PumpHero() {
+  const { data, now, online, prefs } = useStatus();
+  const p = data?.pump;
+  const info = data?.heartbeat?.info?.pump;
+  const fx = data?.heartbeat?.info?.fx;
+  const solUsd = fx?.sol_usd ?? null;
+  const brl = fx?.usd_brl ?? null;
+
+  const sol = p ? p.availableSol + p.withdrawingSol : 0;
+  const total = p ? p.availableUsdc + p.withdrawingUsdc + p.positionsValueUsd + (solUsd != null ? sol * solUsd : 0) : 0;
+  const unrealized = p ? p.positionsValueUsd - p.positionsCostUsd : 0;
+
+  const core: CoreState = !online || !info
+    ? "STOPPED"
+    : info.executing > 0
+      ? "BUYING"
+      : !info.enabled
+        ? info.open > 0
+          ? "HOLDING"
+          : "STOPPED"
+        : info.blocked
+          ? "WARNING"
+          : info.open > 0
+            ? "HOLDING"
+            : "SCANNING";
+  const state = !online ? "MOTOR OFFLINE" : !info ? "SALA NÃO INSTALADA" : info.executing > 0 ? "EXECUTANDO ORDEM" : !info.enabled ? "ROBÔ DESLIGADO" : info.blocked ? "EM ESPERA" : info.open > 0 ? "PROTEGENDO POSIÇÕES" : "CAÇANDO LANÇAMENTOS";
+
+  const tiles: [string, string, string?, string?][] = p
+    ? [
+        ["Livre para operar", `${p.availableUsdc.toFixed(2)} USDC`, brl != null ? `R$ ${(p.availableUsdc * brl).toFixed(2)}` : undefined],
+        ["Em posições", usd(p.positionsValueUsd), `${p.openPositions} aberta(s)`],
+        ["SOL (taxas)", `${p.availableSol.toFixed(4)} SOL`, solUsd != null ? usd(p.availableSol * solUsd) : undefined],
+        ["Resultado realizado", usd(p.realizedUsd), p.openPositions ? `não realizado ${unrealized >= 0 ? "+" : "−"}${usd(Math.abs(unrealized))}` : undefined, tone(p.realizedUsd)],
+      ]
+    : [];
+
+  return (
+    <div className="flex flex-col sm:flex-row sm:items-center gap-6">
+      <div className="flex-1 min-w-0">
+        <div className="flex items-center gap-2 flex-wrap">
+          <p className="panel-title">Saldo da Sala Pump</p>
+          <span className={`chip !h-5 !text-[10px] ${info?.wallet.reconciled ? "text-[#1fd17a] border-[#1fd17a]/40" : info?.wallet.reconciled === false ? "text-[#ff8a95] border-[#ff8a95]/40" : "text-muted border-line"}`}>
+            {info?.wallet.reconciled ? "CONFERIDO ON-CHAIN" : info?.wallet.reconciled === false ? "DIVERGENTE" : "CONFERINDO"}
+          </span>
+          <span className="chip !h-5 !text-[10px] text-[#CFFF6B] border-[#A8F02E]/40">CARTEIRA SEPARADA</span>
+        </div>
+        <p className="mt-2 text-[34px] font-semibold tracking-tight font-mono">{p ? <AnimatedNumber value={total} format={(v) => usd(v)} /> : "—"}</p>
+        <p className="text-[13px] text-muted mt-0.5 font-mono">
+          {p && brl != null ? <AnimatedNumber value={total * brl} format={(v) => `R$ ${v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`} /> : "R$ indisponível"}
+          {info?.wallet.checked_at ? ` · blockchain lida ${timeAgo(info.wallet.checked_at, now)}` : ""}
+        </p>
+        {p && (
+          <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-3 text-[12px]">
+            {tiles.map(([k, v, sub, cls]) => (
+              <div key={k} className="rounded-lg border border-line px-3 py-2">
+                <p className="text-muted">{k}</p>
+                <p className={`font-mono mt-0.5 ${cls ?? ""}`}>{v}</p>
+                {sub && <p className="text-[11px] text-muted font-mono">{sub}</p>}
+              </div>
+            ))}
+          </div>
+        )}
+        {info?.thought && (
+          <div className="mt-4 rounded-xl border border-[#A8F02E]/25 bg-[#A8F02E]/5 px-3 py-2.5">
+            <p className="text-[11px] text-[#CFFF6B] tracking-wide">IA DA SALA · {timeAgo(info.thought.at, now)}</p>
+            <p className="text-[13px] mt-0.5">{info.thought.text}</p>
+          </div>
+        )}
+      </div>
+      {prefs.dashboard.showCore && (
+        <div className="flex flex-col items-center">
+          <AICore state={core} motion={prefs.motion} />
+          <p className="panel-title mt-1 text-center">Pump AI · {state}</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Engine-side numbers of the room (live from the heartbeat). */
+export function PumpEngineStats() {
+  const { data, now, online } = useStatus();
+  const i = data?.heartbeat?.info?.pump;
+  const rows: [string, string][] = !i
+    ? [["Motor", online ? "sala ainda não instalada no motor (publicando)" : "offline"]]
+    : [
+        ["Robô", i.enabled ? "ligado" : "desligado"],
+        ["Novas entradas", !i.enabled ? "bloqueadas (robô desligado)" : i.blocked ? `em espera: ${i.blocked}` : "liberadas"],
+        ["Feed pump.fun", i.feed === "open" ? `ao vivo · ${i.launches_seen} lançamentos vistos` : i.feed === "connecting" ? "conectando…" : "reconectando (usando DexScreener)"],
+        ["Acompanhando", `${i.watching} moedas`],
+        ["Análises", `${i.analyzed} · último ciclo ${timeAgo(i.last_cycle_at, now)}`],
+        ["Entradas hoje", String(i.entered_today)],
+        ["Posições abertas", `${i.open} de 3`],
+        ["IA (OpenAI)", i.ai ?? "—"],
+      ];
+  return (
+    <dl className="space-y-2 text-[13px]">
+      {rows.map(([k, v]) => (
+        <div key={k} className="flex justify-between gap-3">
+          <dt className="text-muted shrink-0">{k}</dt>
+          <dd className="text-right">{v}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}

@@ -8,7 +8,7 @@ export async function GET() {
   const { gate, supabase } = await sessionGate();
   if (gate !== "ok") return NextResponse.json({ error: "acesso negado" }, { status: 401 });
 
-  const [hb, settings, alerts, unread, commands, approvals, balances, wallet, positions, activity] = await Promise.all([
+  const [hb, settings, alerts, unread, commands, approvals, balances, wallet, positions, activity, pumpBal, pumpPos, pumpSet] = await Promise.all([
     supabase.from("worker_heartbeats").select("*").order("last_seen", { ascending: false }).limit(1).maybeSingle(),
     supabase.from("settings").select("mode,trading_enabled,real_trading_unlocked").maybeSingle(),
     supabase.from("alerts").select("id,level,type,title,body,data,created_at,read_at").order("created_at", { ascending: false }).limit(10),
@@ -25,7 +25,12 @@ export async function GET() {
     supabase.from("wallets").select("address,sol_balance,usdc_balance,balance_checked_at,reconciled_ok").eq("kind", "trading").is("revoked_at", null).maybeSingle(),
     supabase.from("positions").select("cost_basis_usd,last_value_usd").neq("mode", "paper").in("status", ["open", "closing", "exit_stuck"]),
     supabase.from("wallet_activity").select("ref_id,kind,memo,at,usdc_delta,sol_delta,positions_delta,realized_usd").order("at", { ascending: false }).limit(8),
+    supabase.from("pump_balances").select("account,asset,amount"),
+    supabase.from("pump_positions").select("cost_basis_usd,last_value_usd").in("status", ["open", "closing", "exit_stuck"]),
+    supabase.from("pump_settings").select("enabled").maybeSingle(),
   ]);
+  const pbal = (account: string, asset: string) => Number(pumpBal.data?.find((r) => r.account === account && r.asset === asset)?.amount ?? 0);
+  const pumpOpen = pumpPos.data ?? [];
   const bal = (account: string, asset: string) => Number(balances.data?.find((r) => r.account === account && r.asset === asset)?.amount ?? 0);
   const openReal = positions.data ?? [];
 
@@ -58,6 +63,21 @@ export async function GET() {
             reconciled: (wallet.data.reconciled_ok as boolean | null) ?? null,
           }
         : null,
+      pump: pumpBal.error
+        ? null
+        : {
+            enabled: Boolean(pumpSet.data?.enabled),
+            availableUsdc: pbal("available", "USDC"),
+            availableSol: pbal("available", "SOL"),
+            withdrawingUsdc: pbal("withdrawing", "USDC"),
+            withdrawingSol: pbal("withdrawing", "SOL"),
+            positionsCostUsd: pbal("positions", "USDC"),
+            positionsValueUsd: pumpOpen.reduce((a, p) => a + Number(p.last_value_usd ?? p.cost_basis_usd ?? 0), 0),
+            openPositions: pumpOpen.length,
+            realizedUsd: -pbal("realized_pnl", "USDC"),
+            depositedUsdc: -pbal("external", "USDC"),
+            depositedSol: -pbal("external", "SOL"),
+          },
       activity: (activity.data ?? []).map((a) => ({
         id: a.ref_id as string,
         kind: a.kind as string,

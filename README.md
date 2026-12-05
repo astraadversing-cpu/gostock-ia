@@ -56,3 +56,10 @@ O verificador do Supabase aponta `owner_exists`, `login_guard` e `record_auth_ev
 - Depósitos: USDC e SOL na rede Solana, creditados só após finalização. Reconciliação on-chain × livro-razão a cada 30 s; divergência bloqueia novas entradas reais.
 - Dinheiro real exige frase de confirmação + 2FA. Modo Assistido: cada compra espera aprovação (90 s). Limite fixo de US$ 10 por operação nesta fase.
 - Saques: só para o destino cadastrado, com carência de 24 h e código 2FA a cada saque.
+
+## Sala Pump (memecoins da pump.fun)
+
+- Substitui a antiga sala de opções binárias (Deriv foi desconectada: robô desligado, endereço revogado, funções bloqueadas, código removido do motor e do app).
+- Carteira **própria** (`wallets.kind = 'pump'`, criada pelo motor no primeiro início com a mesma `WALLET_MASTER_KEY`), razão próprio (`pump_ledger_entries`), depósitos, saques, posições e ordens em tabelas `pump_*`. Nada mistura com a carteira principal.
+- Lançamentos ao vivo pelo WebSocket gratuito da PumpPortal (`PUMPPORTAL_API_KEY` opcional); números pela DexScreener; RugCheck; IA com orçamento próprio; execução pela Jupiter.
+- Regras fixas em `packages/core/src/pump.ts` (testadas em `pump.test.ts`). O robô nasce desligado e só liga com dinheiro real desbloqueado.

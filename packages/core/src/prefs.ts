@@ -109,11 +109,6 @@ const ALERT_CUES: Record<string, { cue: SoundCue; category: SoundCategory }> = {
   PAPER_PARTIAL: { cue: "tap", category: "trades" },
   APPROVAL_REQUIRED: { cue: "opportunity", category: "trades" },
   WITHDRAWAL_SENT: { cue: "withdraw", category: "system" },
-  // Opções binárias (Deriv)
-  BINARY_BUY: { cue: "buy", category: "trades" },
-  BINARY_WIN: { cue: "profit_small", category: "profit" },
-  BINARY_LOSS: { cue: "loss", category: "trades" },
-  BINARY_PAUSED: { cue: "risk", category: "risk" },
 };
 
 export function cueForAlert(alert: { type: string; level: string; data?: Record<string, unknown> | null }): { cue: SoundCue; category: SoundCategory } {

@@ -18,6 +18,24 @@ import { SolanaRpc, USDC_MINT, deltasFor, isSigner, sleep, type ParsedTx } from 
 type Log = (level: "info" | "warn" | "error", msg: string, extra?: Record<string, unknown>) => void;
 type Entry = { account: string; asset: "USDC" | "SOL"; amount: number };
 
+/**
+ * Which book this wallet keeps. The main Hunter wallet and the Sala Pump wallet are separate keys with
+ * separate ledgers, deposits and withdrawals, so money of one room never mixes with the other.
+ */
+export interface WalletBook {
+  kind: "trading" | "pump";
+  label: string;
+  ledgerRpc: string;
+  balances: string;
+  deposits: string;
+  withdrawals: string;
+  /** Tag added to alert data and prefix for alert titles (null = main room). */
+  room: string | null;
+}
+
+export const MAIN_BOOK: WalletBook = { kind: "trading", label: "Carteira de trading", ledgerRpc: "post_ledger", balances: "balances", deposits: "deposits", withdrawals: "withdrawals", room: null };
+export const PUMP_BOOK: WalletBook = { kind: "pump", label: "Carteira Sala Pump", ledgerRpc: "post_pump_ledger", balances: "pump_balances", deposits: "pump_deposits", withdrawals: "pump_withdrawals", room: "pump" };
+
 const USDC = new PublicKey(USDC_MINT);
 /** Tolerances for on-chain vs ledger reconciliation (rounding and dust). */
 const TOL_USDC = 0.01;
@@ -34,7 +52,7 @@ export class WalletService {
   solUsd: number | null = null;
   /** Count of swaps/withdrawals in flight; reconciliation pauses while > 0. */
   inFlight = 0;
-  /** Rendimento: frees USDC from the interest vault for a withdrawal or a send to Deriv (null = no vault). */
+  /** Rendimento: frees USDC from the interest vault for a withdrawal (null = no vault). */
   ensureLiquid: ((usd: number, why: string) => Promise<boolean>) | null = null;
   private keypair: Keypair | null = null;
   private walletId: string | null = null;
@@ -47,6 +65,7 @@ export class WalletService {
     readonly rpc: SolanaRpc,
     private readonly log: Log,
     private readonly master = process.env.WALLET_MASTER_KEY ?? "",
+    readonly book: WalletBook = MAIN_BOOK,
   ) {}
 
   get ready() {
@@ -87,7 +106,7 @@ export class WalletService {
     const { data: existing } = await this.db
       .from("wallets")
       .select("id,address")
-      .eq("kind", "trading")
+      .eq("kind", this.book.kind)
       .is("revoked_at", null)
       .order("created_at", { ascending: true })
       .limit(1)
@@ -96,7 +115,7 @@ export class WalletService {
 
     if (this.master.length < MIN_MASTER_KEY_LENGTH) {
       this.status = "no_master_key";
-      this.log("warn", "WALLET_MASTER_KEY ausente ou curta: carteira de trading desligada");
+      this.log("warn", `WALLET_MASTER_KEY ausente ou curta: ${this.book.label} desligada`);
       return;
     }
 
@@ -104,7 +123,7 @@ export class WalletService {
       const kp = Keypair.generate();
       const { data: w, error } = await this.db
         .from("wallets")
-        .insert({ user_id: this.userId, chain: "solana", kind: "trading", address: kp.publicKey.toBase58(), label: "Carteira de trading" })
+        .insert({ user_id: this.userId, chain: "solana", kind: this.book.kind, address: kp.publicKey.toBase58(), label: this.book.label })
         .select("id")
         .single();
       if (error || !w) throw new Error(`criar carteira: ${error?.message}`);
@@ -117,9 +136,9 @@ export class WalletService {
       this.walletId = w.id as string;
       this.address = kp.publicKey.toBase58();
       this.status = "ready";
-      await this.db.from("audit_log").insert({ user_id: this.userId, actor: "engine", action: "wallet.trading_created", details: { address: this.address } });
-      await this.alert("success", "WALLET_CREATED", "CARTEIRA DE TRADING CRIADA", `Endereço de depósito: ${this.address}. Envie USDC e um pouco de SOL (rede Solana) para começar.`, { address: this.address });
-      this.log("info", "carteira de trading criada", { address: this.address });
+      await this.db.from("audit_log").insert({ user_id: this.userId, actor: "engine", action: `wallet.${this.book.kind}_created`, details: { address: this.address } });
+      await this.alert("success", "WALLET_CREATED", `${this.book.label.toUpperCase()} CRIADA`, `Endereço de depósito: ${this.address}. Envie USDC e/ou SOL (rede Solana) para começar.`, { address: this.address });
+      this.log("info", "carteira criada", { book: this.book.kind, address: this.address });
       return;
     }
 
@@ -135,7 +154,7 @@ export class WalletService {
       if (kp.publicKey.toBase58() !== existing.address) throw new Error("endereço divergente");
       this.keypair = kp;
       this.status = "ready";
-      this.log("info", "carteira de trading carregada", { address: this.address });
+      this.log("info", "carteira carregada", { book: this.book.kind, address: this.address });
     } catch (e) {
       this.status = "key_mismatch";
       this.log("error", "falha ao abrir a carteira", { error: (e as Error).message });
@@ -143,7 +162,8 @@ export class WalletService {
   }
 
   private async alert(level: string, type: string, title: string, body: string, data: Record<string, unknown>) {
-    await this.db.from("alerts").insert({ user_id: this.userId, level, type, title, body, data });
+    const t = this.book.room ? `${this.book.room.toUpperCase()} · ${title}` : title;
+    await this.db.from("alerts").insert({ user_id: this.userId, level, type, title: t, body, data: this.book.room ? { ...data, room: this.book.room } : data });
   }
 
   async postLedger(entries: Entry[], refType: string, refId: string, memo: string) {
@@ -157,7 +177,7 @@ export class WalletService {
       if (Math.abs(rows[rows.length - 1]!.amount) < 1e-12 && rows.length === 1) clean.splice(clean.indexOf(rows[0]!), 1);
     }
     if (!clean.length) return;
-    const { error } = await this.db.rpc("post_ledger", { p_user: this.userId, p_entries: clean, p_ref_type: refType, p_ref_id: refId, p_memo: memo });
+    const { error } = await this.db.rpc(this.book.ledgerRpc, { p_user: this.userId, p_entries: clean, p_ref_type: refType, p_ref_id: refId, p_memo: memo });
     if (error) throw new Error(`ledger: ${error.message}`);
   }
 
@@ -170,7 +190,7 @@ export class WalletService {
   }
 
   async ledger(): Promise<Record<string, number>> {
-    const { data } = await this.db.from("balances").select("account,asset,amount").eq("user_id", this.userId);
+    const { data } = await this.db.from(this.book.balances).select("account,asset,amount").eq("user_id", this.userId);
     const out: Record<string, number> = {};
     for (const r of data ?? []) out[`${r.account}:${r.asset}`] = Number(r.amount);
     return out;
@@ -207,7 +227,7 @@ export class WalletService {
     for (const inc of incoming) {
       const usd = inc.asset === "USDC" ? inc.amount : this.solUsd != null ? inc.amount * this.solUsd : null;
       const { data: dep, error } = await this.db
-        .from("deposits")
+        .from(this.book.deposits)
         .insert({
           user_id: this.userId,
           signature,
@@ -371,7 +391,8 @@ export class WalletService {
   async processWithdrawals() {
     if (!this.ready) return;
     // Resolve anything left "submitted" by a restart.
-    const { data: stuck } = await this.db.from("withdrawals").select("*").eq("status", "submitted");
+    const W = this.book.withdrawals;
+    const { data: stuck } = await this.db.from(W).select("*").eq("status", "submitted");
     for (const w of stuck ?? []) {
       if (!w.signature) {
         if (Date.now() - Date.parse(w.requested_at as string) > 300_000) await this.failWithdrawal(w, "interrompido antes do envio", null);
@@ -386,13 +407,13 @@ export class WalletService {
     }
 
     // Requests bigger than the free USDC wait here ("requested") while the needed part leaves the interest vault.
-    const { data: waiting } = await this.db.from("withdrawals").select("*").eq("status", "requested").eq("asset", "USDC").order("requested_at").limit(3);
+    const { data: waiting } = await this.db.from(W).select("*").eq("status", "requested").eq("asset", "USDC").order("requested_at").limit(3);
     for (const w of waiting ?? []) {
       const amount = Number(w.amount);
-      const ok = this.ensureLiquid ? await this.ensureLiquid(amount, w.kind === "deriv" ? "envio para a Deriv" : "saque").catch(() => false) : false;
+      const ok = this.ensureLiquid ? await this.ensureLiquid(amount, "saque").catch(() => false) : false;
       const l = await this.ledger();
       if (ok && (l["available:USDC"] ?? 0) >= amount) {
-        const { data: claimed } = await this.db.from("withdrawals").update({ status: "reserved" }).eq("id", w.id).eq("status", "requested").select("id");
+        const { data: claimed } = await this.db.from(W).update({ status: "reserved" }).eq("id", w.id).eq("status", "requested").select("id");
         if (!claimed?.length) continue;
         await this.postLedger(
           [
@@ -401,20 +422,20 @@ export class WalletService {
           ],
           "withdrawal",
           String(w.id),
-          w.kind === "deriv" ? "envio para a Deriv (resgatado do rendimento)" : "saque (resgatado do rendimento)",
+          "saque (resgatado do rendimento)",
         );
       } else if (Date.now() - Date.parse(w.requested_at as string) > 600_000) {
-        await this.db.from("withdrawals").update({ status: "failed", error: "não foi possível resgatar do rendimento a tempo", completed_at: new Date().toISOString() }).eq("id", w.id).eq("status", "requested");
+        await this.db.from(W).update({ status: "failed", error: "não foi possível resgatar do rendimento a tempo", completed_at: new Date().toISOString() }).eq("id", w.id).eq("status", "requested");
         await this.alert("warning", "EXECUTION_FAILED", "ENVIO NÃO REALIZADO", `Não deu para liberar ${amount} USDC do rendimento a tempo. Nada saiu da carteira; tente de novo.`, { id: w.id });
       }
     }
 
-    const { data: pending } = await this.db.from("withdrawals").select("*").eq("status", "reserved").order("requested_at").limit(5);
+    const { data: pending } = await this.db.from(W).select("*").eq("status", "reserved").order("requested_at").limit(5);
     for (const w of pending ?? []) {
       const { data: dest } = await this.db
         .from("wallets")
         .select("address")
-        .eq("kind", w.kind === "deriv" ? "deriv" : "withdrawal")
+        .eq("kind", "withdrawal")
         .eq("address", w.destination)
         .is("revoked_at", null)
         .lte("active_from", new Date().toISOString())
@@ -423,7 +444,7 @@ export class WalletService {
         await this.failWithdrawal(w, "destino não está mais ativo", null);
         continue;
       }
-      const { data: claimed } = await this.db.from("withdrawals").update({ status: "submitted" }).eq("id", w.id).eq("status", "reserved").select("id");
+      const { data: claimed } = await this.db.from(W).update({ status: "submitted" }).eq("id", w.id).eq("status", "reserved").select("id");
       if (!claimed?.length) continue;
 
       this.inFlight++;
@@ -443,13 +464,13 @@ export class WalletService {
                 ];
               })();
         const { tx } = await this.sendSigned(ixs, async (sig) => {
-          await this.db.from("withdrawals").update({ signature: sig }).eq("id", w.id);
+          await this.db.from(W).update({ signature: sig }).eq("id", w.id);
         });
-        const { data: fresh } = await this.db.from("withdrawals").select("*").eq("id", w.id).single();
+        const { data: fresh } = await this.db.from(W).select("*").eq("id", w.id).single();
         if (tx) await this.settleWithdrawal(fresh!, tx);
         // tx null: left as submitted; resolved on a later cycle (finalized or expired).
       } catch (e) {
-        const { data: fresh } = await this.db.from("withdrawals").select("*").eq("id", w.id).single();
+        const { data: fresh } = await this.db.from(W).select("*").eq("id", w.id).single();
         if (fresh && !fresh.signature) await this.failWithdrawal(fresh, (e as Error).message.slice(0, 200), null);
         else this.log("warn", "saque enviado com erro de confirmação; será conferido no próximo ciclo", { id: w.id, error: (e as Error).message });
       } finally {
@@ -481,21 +502,13 @@ export class WalletService {
       String(w.id),
       "saque finalizado",
     );
-    await this.db.from("withdrawals").update({ status: "finalized", fee: feeSol, completed_at: new Date().toISOString() }).eq("id", w.id);
-    const toDeriv = w.kind === "deriv";
-    await this.alert(
-      "success",
-      "WITHDRAWAL_SENT",
-      toDeriv ? "ENVIADO PARA A DERIV" : "SAQUE CONCLUÍDO",
-      toDeriv
-        ? `${amount} ${asset} enviado para a Deriv (rede Solana). Cai na sua carteira USDC da Deriv em ~1 min; depois é só mandar para Opções na sala Binárias.`
-        : `${amount} ${asset} enviado para ${String(w.destination).slice(0, 6)}…${String(w.destination).slice(-4)} e finalizado na rede.`,
-      {
+    await this.db.from(this.book.withdrawals).update({ status: "finalized", fee: feeSol, completed_at: new Date().toISOString() }).eq("id", w.id);
+    await this.alert("success", "WITHDRAWAL_SENT", "SAQUE CONCLUÍDO", `${amount} ${asset} enviado para ${String(w.destination).slice(0, 6)}…${String(w.destination).slice(-4)} e finalizado na rede.`, {
       asset,
       amount,
       signature: w.signature,
     });
-    await this.db.from("audit_log").insert({ user_id: this.userId, actor: "engine", action: "wallet.withdrawal_finalized", details: { id: w.id, signature: w.signature } });
+    await this.db.from("audit_log").insert({ user_id: this.userId, actor: "engine", action: "wallet.withdrawal_finalized", details: { book: this.book.kind, id: w.id, signature: w.signature } });
   }
 
   private async failWithdrawal(w: Record<string, unknown>, reason: string, _solDelta: number | null) {
@@ -510,7 +523,7 @@ export class WalletService {
       String(w.id),
       `saque não concluído: ${reason}`,
     );
-    await this.db.from("withdrawals").update({ status: "failed", error: reason, completed_at: new Date().toISOString() }).eq("id", w.id);
+    await this.db.from(this.book.withdrawals).update({ status: "failed", error: reason, completed_at: new Date().toISOString() }).eq("id", w.id);
     await this.alert("warning", "EXECUTION_FAILED", "SAQUE NÃO CONCLUÍDO", `${amount} ${asset}: ${reason}. Valor devolvido ao saldo disponível.`, { id: w.id });
     this.log("warn", "saque falhou e foi estornado", { id: w.id, reason });
   }

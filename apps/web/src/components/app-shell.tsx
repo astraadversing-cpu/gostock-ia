@@ -19,7 +19,7 @@ import {
   type LucideIcon,
   Crosshair,
   Copy,
-  ChartCandlestick,
+  Rocket,
 } from "lucide-react";
 import { Logo } from "./logo";
 import { ApprovalBanner } from "./approval-banner";
@@ -33,7 +33,7 @@ const NAV: { href: string; label: string; icon: LucideIcon; mobile?: boolean }[]
   { href: "/operacoes", label: "Operações", icon: BriefcaseBusiness, mobile: true },
   { href: "/agentes", label: "Agentes", icon: Network },
   { href: "/copy", label: "Copy Trader", icon: Copy },
-  { href: "/binarias", label: "Binárias", icon: ChartCandlestick },
+  { href: "/pump", label: "Sala Pump", icon: Rocket },
   { href: "/smart", label: "Smart Money", icon: Crosshair },
   { href: "/carteira", label: "Carteira", icon: Wallet, mobile: true },
   { href: "/alertas", label: "Alertas", icon: Bell },
@@ -71,8 +71,8 @@ export function AppShell({ displayName, avatarUrl, children }: { displayName: st
   const unread = data?.unreadAlerts ?? 0;
   const smartHb = data?.heartbeat?.info?.smart;
   const copyLive = online && smartHb?.ws === "open" && (smartHb.copying ?? 0) > 0;
-  const binaryHb = data?.heartbeat?.info?.binary;
-  const binaryLive = online && binaryHb?.enabled === true && binaryHb.state === "conectado";
+  const pumpHb = data?.heartbeat?.info?.pump;
+  const pumpLive = online && pumpHb?.enabled === true && !pumpHb.blocked;
   const isActive = (href: string) => (href === "/" ? path === "/" : path.startsWith(href));
 
   const confirmStop = () =>
@@ -111,14 +111,14 @@ export function AppShell({ displayName, avatarUrl, children }: { displayName: st
               {copyLive && <span className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-[#1fd17a] ring-2 ring-void animate-pulse" />}
             </Link>
             <Link
-              href="/binarias"
+              href="/pump"
               onClick={() => cue("nav")}
-              aria-label="Opções Binárias"
-              title="Opções Binárias"
-              className={`relative h-8 w-8 rounded-lg grid place-items-center border transition-colors ${isActive("/binarias") ? "border-[#A8F02E]/60 bg-[#A8F02E]/15 text-[#CFFF6B]" : "border-[#A8F02E]/30 bg-[#A8F02E]/5 text-[#CFFF6B] hover:bg-[#A8F02E]/15"}`}
+              aria-label="Sala Pump"
+              title="Sala Pump"
+              className={`relative h-8 w-8 rounded-lg grid place-items-center border transition-colors ${isActive("/pump") ? "border-[#A8F02E]/60 bg-[#A8F02E]/15 text-[#CFFF6B]" : "border-[#A8F02E]/30 bg-[#A8F02E]/5 text-[#CFFF6B] hover:bg-[#A8F02E]/15"}`}
             >
-              <ChartCandlestick size={15} />
-              {binaryLive && <span className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-[#1fd17a] ring-2 ring-void animate-pulse" />}
+              <Rocket size={15} />
+              {pumpLive && <span className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-[#1fd17a] ring-2 ring-void animate-pulse" />}
             </Link>
             <Link href="/alertas" className="relative text-muted hover:text-ink md:hidden" aria-label="Alertas">
               <Bell size={17} />
