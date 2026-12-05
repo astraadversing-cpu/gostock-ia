@@ -48,7 +48,7 @@ export default async function BinaryPage() {
     supabase.from("worker_heartbeats").select("info,last_seen").order("last_seen", { ascending: false }).limit(1).maybeSingle(),
     supabase.from("commands").select("id,status,payload,result,created_at").eq("type", "BINARY_TRANSFER").order("created_at", { ascending: false }).limit(3),
     supabase.from("wallets").select("address,active_from").eq("kind", "deriv").is("revoked_at", null).order("created_at", { ascending: false }).limit(1).maybeSingle(),
-    supabase.from("ledger_entries").select("amount").eq("account", "available").eq("asset", "USDC"),
+    supabase.from("ledger_entries").select("amount").in("account", ["available", "earn"]).eq("asset", "USDC"),
     supabase.rpc("deriv_send_minimum"),
     supabase.from("withdrawals").select("id,amount,status,error,requested_at,signature").eq("kind", "deriv").order("requested_at", { ascending: false }).limit(3),
   ]);

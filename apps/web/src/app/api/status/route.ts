@@ -49,6 +49,8 @@ export async function GET() {
             openPositions: openReal.length,
             withdrawingUsdc: bal("withdrawing", "USDC"),
             withdrawingSol: bal("withdrawing", "SOL"),
+            earnUsdc: bal("earn", "USDC"),
+            interestUsd: -bal("interest", "USDC"),
             realizedUsd: -bal("realized_pnl", "USDC"),
             onchainSol: wallet.data.sol_balance != null ? Number(wallet.data.sol_balance) : null,
             onchainUsdc: wallet.data.usdc_balance != null ? Number(wallet.data.usdc_balance) : null,

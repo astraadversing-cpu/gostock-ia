@@ -16,6 +16,7 @@ import { Source } from "./http.ts";
 import { Pusher } from "./push.ts";
 import { SmartMoney } from "./smartmoney.ts";
 import { BinaryTrader } from "./binary.ts";
+import { Earn } from "./earn.ts";
 
 const VERSION = "0.9.0";
 const WORKER_ID = process.env.WORKER_ID ?? "engine-1";
@@ -56,6 +57,12 @@ if (titan) {
   titan.refreshToken = (mint) => market.refreshToken(mint);
   smart.onCopyBuy = (e) => titan.copyBuy(e);
   smart.onCopySell = (e) => titan.copySell(e);
+}
+// Rendimento do saldo parado: 50% of the free USDC earns interest in Jupiter Lend, pulled back when needed.
+const earn = jupiter ? new Earn(supabase, wallet, jupiter.source, (level, msg, extra) => log(level, msg, extra)) : null;
+if (earn) {
+  wallet.ensureLiquid = (usd, why) => earn.ensureLiquid(usd, why);
+  if (titan) titan.ensureLiquid = (usd, why) => earn.ensureLiquid(usd, why);
 }
 // Opções binárias (Deriv): own AI budget so it never competes with the Hunter; starts with the robot OFF.
 const binary = new BinaryTrader(supabase, new Analyst(process.env.OPENAI_API_KEY), (level, msg, extra) => log(level, msg, extra));
@@ -106,6 +113,7 @@ async function beat(status: string) {
     wallet: wallet.info(),
     smart: { ...smart.stats, copy: titan?.copyStats ?? null },
     binary: binary.info,
+    earn: earn?.info,
     fx,
     last_error: lastError && Date.now() - lastErrorAt < 600_000 ? lastError : null,
     hunter: titan ? { ...titan.stats, ai_model: analyst.model, ai_status: !analyst.enabled ? analyst.disabledReason : analyst.stats.answered === 0 && analyst.stats.failed > 0 ? aiProblem(analyst.stats.lastError) : "ativo", ai_stats: analyst.stats } : undefined,
@@ -337,7 +345,7 @@ async function statusNote() {
     const l = await wallet.ledger();
     const { data: pos } = await supabase.from("positions").select("last_value_usd,cost_basis_usd").neq("mode", "paper").in("status", ["open", "closing", "exit_stuck"]);
     const posValue = (pos ?? []).reduce((a, p) => a + Number(p.last_value_usd ?? p.cost_basis_usd ?? 0), 0);
-    const total = (l["available:USDC"] ?? 0) + posValue + (fx.sol_usd != null ? (l["available:SOL"] ?? 0) * fx.sol_usd : 0);
+    const total = (l["available:USDC"] ?? 0) + (l["earn:USDC"] ?? 0) + posValue + (fx.sol_usd != null ? (l["available:SOL"] ?? 0) * fx.sol_usd : 0);
     equity = `US$ ${total.toFixed(2)}${fx.usd_brl != null ? ` (R$ ${(total * fx.usd_brl).toFixed(2)})` : ""}`;
   }
   const mode = s?.mode === "autonomous" ? "Autônomo" : s?.mode === "assisted" ? "Assistido" : "Paper";
@@ -402,6 +410,8 @@ if (smart.stats.enabled) {
 } else {
   log("warn", "Smart Money desligado: precisa de SOLANA_RPC_URL dedicada");
 }
+// Rendimento: first run 90 s after start (wallet reconciled), then every minute.
+if (earn && wallet.ready) setTimeout(() => loop(() => earn.tick(), 60_000, "earn"), 90_000);
 // A Deriv balance change is published right away (throttled), so the app shows it live.
 let lastBinaryBeat = 0;
 binary.onChange = () => {

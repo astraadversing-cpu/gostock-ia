@@ -34,6 +34,8 @@ export class WalletService {
   solUsd: number | null = null;
   /** Count of swaps/withdrawals in flight; reconciliation pauses while > 0. */
   inFlight = 0;
+  /** Rendimento: frees USDC from the interest vault for a withdrawal or a send to Deriv (null = no vault). */
+  ensureLiquid: ((usd: number, why: string) => Promise<boolean>) | null = null;
   private keypair: Keypair | null = null;
   private walletId: string | null = null;
   private userId: string | null = null;
@@ -357,6 +359,30 @@ export class WalletService {
         await this.settleWithdrawal(w, await this.rpc.transaction(w.signature as string));
       } else if (!st && Date.now() - Date.parse(w.requested_at as string) > 300_000) {
         await this.failWithdrawal(w, "transação não chegou à rede (expirada)", null);
+      }
+    }
+
+    // Requests bigger than the free USDC wait here ("requested") while the needed part leaves the interest vault.
+    const { data: waiting } = await this.db.from("withdrawals").select("*").eq("status", "requested").eq("asset", "USDC").order("requested_at").limit(3);
+    for (const w of waiting ?? []) {
+      const amount = Number(w.amount);
+      const ok = this.ensureLiquid ? await this.ensureLiquid(amount, w.kind === "deriv" ? "envio para a Deriv" : "saque").catch(() => false) : false;
+      const l = await this.ledger();
+      if (ok && (l["available:USDC"] ?? 0) >= amount) {
+        const { data: claimed } = await this.db.from("withdrawals").update({ status: "reserved" }).eq("id", w.id).eq("status", "requested").select("id");
+        if (!claimed?.length) continue;
+        await this.postLedger(
+          [
+            { account: "available", asset: "USDC", amount: -amount },
+            { account: "withdrawing", asset: "USDC", amount },
+          ],
+          "withdrawal",
+          String(w.id),
+          w.kind === "deriv" ? "envio para a Deriv (resgatado do rendimento)" : "saque (resgatado do rendimento)",
+        );
+      } else if (Date.now() - Date.parse(w.requested_at as string) > 600_000) {
+        await this.db.from("withdrawals").update({ status: "failed", error: "não foi possível resgatar do rendimento a tempo", completed_at: new Date().toISOString() }).eq("id", w.id).eq("status", "requested");
+        await this.alert("warning", "EXECUTION_FAILED", "ENVIO NÃO REALIZADO", `Não deu para liberar ${amount} USDC do rendimento a tempo. Nada saiu da carteira; tente de novo.`, { id: w.id });
       }
     }
 

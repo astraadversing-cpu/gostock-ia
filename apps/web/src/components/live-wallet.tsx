@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { ArrowDownLeft, ArrowUpRight, History, Repeat, ShoppingCart, Tag } from "lucide-react";
 import { useStatus } from "./status-provider";
+import { AnimatedNumber } from "./animated-number";
 import { Panel, timeAgo } from "./ui";
 
 const usd = (v: number) => `US$ ${v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -29,10 +30,13 @@ export function WalletHero() {
   }
 
   const solTotal = w.availableSol + w.withdrawingSol;
-  const total = w.availableUsdc + w.withdrawingUsdc + w.positionsValueUsd + (solUsd != null ? solTotal * solUsd : 0);
+  const earn = w.earnUsdc ?? 0;
+  const apy = data?.heartbeat?.info?.earn?.apy ?? null;
+  const total = w.availableUsdc + earn + w.withdrawingUsdc + w.positionsValueUsd + (solUsd != null ? solTotal * solUsd : 0);
   const unrealized = w.positionsValueUsd - w.positionsCostUsd;
   const tiles: [string, string, string?, string?][] = [
     ["Disponível", `${w.availableUsdc.toFixed(2)} USDC`, brl != null ? `R$ ${(w.availableUsdc * brl).toFixed(2)}` : undefined],
+    ["Rendendo", usd(earn), `${apy != null ? `${apy.toLocaleString("pt-BR", { maximumFractionDigits: 2 })}% ao ano · ` : ""}juros +US$ ${(w.interestUsd ?? 0).toLocaleString("pt-BR", { minimumFractionDigits: 4, maximumFractionDigits: 4 })}`, "text-[#CFFF6B]"],
     ["Em posições", usd(w.positionsValueUsd), `${w.openPositions} aberta(s)`],
     ["SOL (taxas)", `${w.availableSol.toFixed(4)} SOL`, solUsd != null ? usd(w.availableSol * solUsd) : undefined],
     ["Resultado realizado", usd(w.realizedUsd), w.openPositions ? `não realizado ${unrealized >= 0 ? "+" : "−"}${usd(Math.abs(unrealized))}` : undefined, tone(w.realizedUsd)],
@@ -46,12 +50,14 @@ export function WalletHero() {
           {w.reconciled ? "CONFERIDO ON-CHAIN" : w.reconciled === false ? "DIVERGENTE" : "CONFERINDO"}
         </span>
       </div>
-      <p className="mt-2 text-[34px] font-semibold tracking-tight font-mono">{usd(total)}</p>
+      <p className="mt-2 text-[34px] font-semibold tracking-tight font-mono">
+        <AnimatedNumber value={total} format={(v) => usd(v)} />
+      </p>
       <p className="text-[13px] text-muted mt-0.5 font-mono">
-        {brl != null ? `R$ ${(total * brl).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : "R$ indisponível"}
+        {brl != null ? <AnimatedNumber value={total * brl} format={(v) => `R$ ${v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`} /> : "R$ indisponível"}
         {w.checkedAt ? ` · blockchain lida ${timeAgo(w.checkedAt, now)}` : ""}
       </p>
-      <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-3 text-[12px]">
+      <div className="mt-5 grid grid-cols-2 sm:grid-cols-5 gap-3 text-[12px]">
         {tiles.map(([k, v, sub, cls]) => (
           <div key={k} className="rounded-lg border border-line px-3 py-2">
             <p className="text-muted">{k}</p>
@@ -70,6 +76,9 @@ const KIND: Record<string, { label: string; icon: typeof History }> = {
   withdrawal: { label: "Saque", icon: ArrowUpRight },
   withdrawal_refund: { label: "Saque estornado", icon: ArrowDownLeft },
   rent: { label: "Aluguel recuperado", icon: ArrowDownLeft },
+  earn_deposit: { label: "Aplicado no rendimento", icon: ArrowUpRight },
+  earn_withdraw: { label: "Resgate do rendimento", icon: ArrowDownLeft },
+  earn_interest: { label: "Juros do rendimento", icon: ArrowDownLeft },
 };
 
 /** Every balance change, newest first: what moved in USDC and SOL after each action. */

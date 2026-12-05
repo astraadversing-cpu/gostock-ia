@@ -100,10 +100,25 @@ export interface WorkerInfo {
     leadersError?: string | null;
     copy?: { copied: number; skipped: number; lastSkip: string | null; lastLatencyMs: number | null } | null;
   };
+  earn?: EarnInfo;
   /** Opções binárias na Deriv (sala separada; dinheiro fica na conta da Deriv). */
   binary?: BinaryInfo;
   /** Reference prices for display. Null when the source is unavailable — never invented. */
   fx?: { usd_brl: number | null; sol_usd: number | null; at: string | null; source: string };
+}
+
+/** Rendimento do saldo parado (Jupiter Lend). */
+export interface EarnInfo {
+  status: string;
+  /** Annual rate in % (variable). */
+  apy: number | null;
+  /** USDC in the vault now, interest included. */
+  value: number;
+  interest_today: number;
+  interest_total: number;
+  reserve_pct: number;
+  last_action: { at: string; kind: "deposit" | "withdraw"; amount: number; why: string } | null;
+  last_error: string | null;
 }
 
 export interface BinaryInfo {

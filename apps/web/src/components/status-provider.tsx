@@ -51,6 +51,10 @@ export interface WalletSummary {
   openPositions: number;
   withdrawingUsdc: number;
   withdrawingSol: number;
+  /** USDC earning interest (Jupiter Lend), interest included. */
+  earnUsdc: number;
+  /** Interest earned since the start. */
+  interestUsd: number;
   realizedUsd: number;
   onchainSol: number | null;
   onchainUsdc: number | null;

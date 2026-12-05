@@ -98,6 +98,8 @@ export class Titan {
   /** Smart-money context (information only) and a direct price lookup for untracked tokens. */
   smartBuyers: ((minutes: number) => Promise<Map<string, number>>) | null = null;
   priceFallback: ((mints: string[]) => Promise<Map<string, number>>) | null = null;
+  /** Rendimento: frees USDC from the interest vault before a buy (null = no vault). */
+  ensureLiquid: ((usd: number, why: string) => Promise<boolean>) | null = null;
 
   constructor(
     private readonly db: SupabaseClient,
@@ -744,10 +746,12 @@ export class Titan {
       this.db.from("orders").select("mint,amount_in").eq("status", "awaiting_approval").gt("approval_expires_at", new Date().toISOString()),
     ]);
     const pendingUsd = (pending ?? []).reduce((a, r) => a + Number(r.amount_in), 0);
-    const available = (l["available:USDC"] ?? 0) - pendingUsd;
+    // USDC earning interest counts as free capital: it is pulled back automatically before a buy.
+    const earning = l["earn:USDC"] ?? 0;
+    const available = (l["available:USDC"] ?? 0) + earning - pendingUsd;
     const openCost = (open ?? []).reduce((a, r) => a + Number(r.cost_basis_usd ?? 0), 0) + pendingUsd;
     const openValue = (open ?? []).reduce((a, r) => a + Number(r.last_value_usd ?? r.cost_basis_usd ?? 0), 0);
-    const equity = (l["available:USDC"] ?? 0) + openValue;
+    const equity = (l["available:USDC"] ?? 0) + earning + openValue;
     this.peakRealEquity = Math.max(this.peakRealEquity || equity, equity);
     return {
       equityUsd: equity,
@@ -869,7 +873,11 @@ export class Titan {
   private async openReal(plan: EntryPlan, mode: RealMode, approvedOrderId: string | null) {
     const owner = await this.owner();
     const wallet = this.wallet!;
-    const l = await wallet.ledger();
+    let l = await wallet.ledger();
+    if ((l["available:USDC"] ?? 0) < plan.sizeUsd && this.ensureLiquid && (l["earn:USDC"] ?? 0) > 0) {
+      await this.ensureLiquid(plan.sizeUsd, "compra do robô").catch(() => false);
+      l = await wallet.ledger();
+    }
     if ((l["available:USDC"] ?? 0) < plan.sizeUsd) {
       if (approvedOrderId) await this.db.from("orders").update({ status: "failed", error: "saldo USDC insuficiente" }).eq("id", approvedOrderId);
       return;
