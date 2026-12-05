@@ -47,10 +47,10 @@ export const PUMP_RULES = {
 
 /** Exits match the study: target first, stop −20%, 90 minutes. */
 export const PUMP_EXIT = {
-  /** Owner rule (dez/2026), both rooms: fixed +R$ 3 net per trade, then it sells everything automatically. */
-  profitTargetBrl: 3,
-  profitCapBrl: 3,
-  profitTargetUsdFallback: 0.54,
+  /** Owner rule (dez/2026), both rooms: fixed +R$ 4 net per trade, then it sells everything automatically. */
+  profitTargetBrl: 4,
+  profitCapBrl: 4,
+  profitTargetUsdFallback: 0.71,
   /** Network fee of the sell itself (measured ≈ US$ 0.0004; a margin for priority fees). */
   sellFeeUsd: 0.01,
   stopLoss: -0.2,
@@ -197,7 +197,7 @@ export interface EntryPlan {
 }
 
 /**
- * Sizes to try. With a small fixed target (R$ 3) a big size risks a lot on the stop for little gain, and a tiny
+ * Sizes to try. With a small fixed target (R$ 4) a big size risks a lot on the stop for little gain, and a tiny
  * one needs a big move: the planner tries shares of the balance plus a few fixed amounts and keeps the one with
  * the best expected result among those with a good chance.
  */

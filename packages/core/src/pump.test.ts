@@ -85,35 +85,35 @@ test("required move: US$ 3 on US$ 40 with 3% round trip ≈ 10.65%", () => {
   assert.ok(Math.abs(requiredMove(3, 40, 0.03) - 0.1065) < 1e-9);
 });
 
-test("plan: fixed R$ 3 target, about US$ 8 per trade, refused when the chance is too low", () => {
-  for (const eq of [8.08, 30, 300]) {
-    const ok = planPumpEntry({ study: STUDY, group: "B", equityUsd: eq, freeUsd: eq, maxTargetUsd: 0.53, roundTrip: 0.03 });
+test("plan: fixed R$ 4 target, about US$ 10 per trade, refused when the chance is too low", () => {
+  for (const eq of [10, 30, 300]) {
+    const ok = planPumpEntry({ study: STUDY, group: "B", equityUsd: eq, freeUsd: eq, maxTargetUsd: 0.7, roundTrip: 0.03 });
     assert.ok(ok.plan, ok.reason ?? "");
-    assert.equal(ok.plan!.targetUsd, 0.53);
-    assert.equal(ok.plan!.sizeUsd, 8);
+    assert.equal(ok.plan!.targetUsd, 0.7);
+    assert.equal(ok.plan!.sizeUsd, 10);
     assert.ok(ok.plan!.chance.lower >= 0.55 && ok.plan!.evUsd > 0);
   }
-  const tiny = planPumpEntry({ study: STUDY, group: "B", equityUsd: 6, freeUsd: 6, maxTargetUsd: 0.53, roundTrip: 0.03 });
+  const tiny = planPumpEntry({ study: STUDY, group: "B", equityUsd: 7, freeUsd: 7, maxTargetUsd: 0.7, roundTrip: 0.03 });
   assert.equal(tiny.plan, null);
   assert.match(tiny.reason!, /^melhor chance/);
-  const broke = planPumpEntry({ study: STUDY, group: "B", equityUsd: 4, freeUsd: 4, maxTargetUsd: 0.53, roundTrip: 0.03 });
+  const broke = planPumpEntry({ study: STUDY, group: "B", equityUsd: 4, freeUsd: 4, maxTargetUsd: 0.7, roundTrip: 0.03 });
   assert.match(broke.reason!, /^saldo livre abaixo/);
-  const small = planPumpEntry({ study: { ...STUDY, groups: [{ ...STUDY.groups[1]!, mints: 5 }] }, group: "B", equityUsd: 500, freeUsd: 500, maxTargetUsd: 0.53, roundTrip: 0.03 });
+  const small = planPumpEntry({ study: { ...STUDY, groups: [{ ...STUDY.groups[1]!, mints: 5 }] }, group: "B", equityUsd: 500, freeUsd: 500, maxTargetUsd: 0.7, roundTrip: 0.03 });
   assert.match(small.reason!, /^estudo ainda pequeno/);
 });
 
-test("R$ 3 in dollars follows the quote", () => {
-  assert.equal(pumpProfitTargetUsd(5), 0.6);
-  assert.equal(pumpProfitCapUsd(5), 0.6);
-  assert.equal(pumpProfitTargetUsd(null), 0.54);
+test("R$ 4 in dollars follows the quote", () => {
+  assert.equal(pumpProfitTargetUsd(5), 0.8);
+  assert.equal(pumpProfitCapUsd(5), 0.8);
+  assert.equal(pumpProfitTargetUsd(null), 0.71);
 });
 
-test("exits: sells everything at +R$ 3 net, stop −20%, 90 minutes", () => {
-  const p = { costBasisUsd: 8, peakValueUsd: 8, realizedUsd: -0.03, openedAt: new Date(NOW - 10 * 60_000).toISOString() };
-  assert.match(evaluatePumpExit(p, 8.7, NOW, 0.6, 0.6).reason ?? "", /^meta de R\$ 3: \+US\$ 0\.66/);
-  assert.equal(evaluatePumpExit(p, 8.6, NOW, 0.6, 0.6).action, "hold");
-  assert.match(evaluatePumpExit(p, 6.3, NOW, 0.6, 0.6).reason ?? "", /^stop/);
-  assert.match(evaluatePumpExit({ ...p, openedAt: new Date(NOW - 91 * 60_000).toISOString() }, 8.2, NOW, 0.6, 0.6).reason ?? "", /^tempo máximo de 90 min/);
+test("exits: sells everything at +R$ 4 net, stop −20%, 90 minutes", () => {
+  const p = { costBasisUsd: 10, peakValueUsd: 10, realizedUsd: -0.01, openedAt: new Date(NOW - 10 * 60_000).toISOString() };
+  assert.match(evaluatePumpExit(p, 10.85, NOW, 0.8, 0.8).reason ?? "", /^meta de R\$ 4: \+US\$ 0\.83/);
+  assert.equal(evaluatePumpExit(p, 10.8, NOW, 0.8, 0.8).action, "hold");
+  assert.match(evaluatePumpExit(p, 7.9, NOW, 0.8, 0.8).reason ?? "", /^stop/);
+  assert.match(evaluatePumpExit({ ...p, openedAt: new Date(NOW - 91 * 60_000).toISOString() }, 10.3, NOW, 0.8, 0.8).reason ?? "", /^tempo máximo de 90 min/);
 });
 
 test("PQC case: account rent is not a loss, so the R$ 3 target triggers at the real R$ 3", async () => {
@@ -124,5 +124,5 @@ test("PQC case: account rent is not a loss, so the R$ 3 target triggers at the r
   assert.equal(refundableRentUsd(0.087, "2026-12-05T22:05:00Z"), 0);
   const p = { costBasisUsd: 6.06, peakValueUsd: 6.6, realizedUsd: -0.087 + rent, openedAt: new Date(NOW - 8 * 60_000).toISOString() };
   // peak seen on PQC: 6.7228 → net ≈ +0.64 ≥ 0.53 → sells (before the fix it held at +0.526)
-  assert.match(evaluatePumpExit(p, 6.7228, NOW, 0.53, 0.53).reason ?? "", /^meta de R\$ 3/);
+  assert.match(evaluatePumpExit(p, 6.7228, NOW, 0.53, 0.53).reason ?? "", /^meta de R\$ 4/);
 });

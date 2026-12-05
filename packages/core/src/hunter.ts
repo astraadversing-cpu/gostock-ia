@@ -301,11 +301,11 @@ export const COPY_TRAIL = 0.3;
 
 /**
  * Owner rule (dez/2026), both rooms: fixed profit target in REAIS per trade, net of fees.
- * At +R$ 3 it sells everything automatically and looks for the next token.
- * (floor = cap: the R$ 5 guarantee / R$ 10 cap variant is kept in the code but both are R$ 3 now.)
+ * At +R$ 4 it sells everything automatically and looks for the next token.
+ * (floor = cap: the R$ 5 guarantee / R$ 10 cap variant is kept in the code but both are R$ 4 now.)
  * Replaced the +60% target (and, before it, the fixed US$ 2).
  */
-export const BRL_TARGET = { floorBrl: 3, capBrl: 3, fallbackUsdBrl: 5.6, sellFeeUsd: 0.01 };
+export const BRL_TARGET = { floorBrl: 4, capBrl: 4, fallbackUsdBrl: 5.6, sellFeeUsd: 0.01 };
 
 /**
  * Most of a buy's "fee" is the rent (~0.0015–0.002 SOL ≈ US$ 0.09) to open the token account, and it comes back

@@ -61,7 +61,7 @@ export default async function PumpPage() {
   return (
     <>
       <AutoRefresh everyMs={10_000} />
-      <PageHeader title="Sala Pump" subtitle="Robô de IA que entra só em memecoins com pool crescendo forte, quando o estudo do histórico dá boa chance de lucrar R$ 3 por operação · carteira separada" />
+      <PageHeader title="Sala Pump" subtitle="Robô de IA que entra só em memecoins com pool crescendo forte, quando o estudo do histórico dá boa chance de lucrar R$ 4 por operação · carteira separada" />
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <section className="panel p-5 lg:col-span-2 relative overflow-hidden">
@@ -130,7 +130,7 @@ export default async function PumpPage() {
               <CopyAddress address={pumpWallet.address} />
               <p className="text-[12px] text-muted">
                 Rede <b>Solana</b>. Envie SOL e/ou USDC. Com o robô ligado, o SOL acima de {PUMP_RULES.reserveSol} SOL vira USDC sozinho (o resto fica para taxas). Este endereço é só da Sala Pump: não
-                mexe no saldo da tela inicial. Para a meta de R$ 3 ter boa chance, o estudo pede uns US$ 8 (≈ R$ 45) ou mais na sala.
+                mexe no saldo da tela inicial. Para a meta de R$ 4 ter boa chance, o estudo pede uns US$ 10 (≈ R$ 57) ou mais na sala.
               </p>
               {deposits && deposits.length > 0 && (
                 <ul className="text-[12px] space-y-1 border-t border-line pt-2">
@@ -181,7 +181,7 @@ export default async function PumpPage() {
             <li>Nada de moeda recém-lançada: só pares com {PUMP_RULES.minPairAgeMin} min ou mais e pool de US$ {PUMP_RULES.minPoolUsd / 1000} mil ou mais.</li>
             <li>Entra só com pool +{PUMP_RULES.groupB.pool * 100}% e preço +{PUMP_RULES.groupB.price * 100}% em 30 min (ou mais), perto da máxima e com mais compradores que vendedores.</li>
             <li>Meta fixa de +R$ {PUMP_EXIT.profitTargetBrl} líquidos por operação: só entra se o estudo der chance conservadora de {PUMP_RULES.minProbLower * 100}% ou mais de chegar lá antes do stop, com resultado esperado positivo (já descontando taxas e custo).</li>
-            <li>Tamanho: o valor com melhor resultado esperado entre partes do saldo e US$ 8–15 (com a meta de R$ 3, cerca de US$ 8 por operação); máximo {PUMP_RULES.maxOpen} posições.</li>
+            <li>Tamanho: o valor com melhor resultado esperado entre partes do saldo e US$ 8–15 (com a meta de R$ 4, cerca de US$ 10 por operação); máximo {PUMP_RULES.maxOpen} posições.</li>
             <li>RugCheck sem risco crítico, custo de ida e volta até {PUMP_RULES.maxRoundTrip * 100}% e a IA não pode vetar.</li>
             <li>Saída: vende tudo automaticamente ao lucrar +R$ {PUMP_EXIT.profitTargetBrl} e parte para outra; stop {PUMP_EXIT.stopLoss * 100}%; no máximo {PUMP_EXIT.maxHoldMin} min (igual ao estudo).</li>
             <li>Pausa no dia se perder {PUMP_RULES.dailyLossPct * 100}% e não recompra a mesma moeda por {PUMP_RULES.cooldownMin / 60} h.</li>

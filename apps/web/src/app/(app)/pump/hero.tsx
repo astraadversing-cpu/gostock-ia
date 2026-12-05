@@ -102,7 +102,7 @@ export function PumpEngineStats() {
         ["Novas entradas", !i.enabled ? "bloqueadas (robô desligado)" : i.blocked ? `em espera: ${i.blocked}` : "liberadas"],
         ["Moedas estudadas agora", `${i.watching} com pool · ${i.setups_now} com pool crescendo forte`],
         ["Estudo do histórico", i.study_at ? `atualizado ${timeAgo(i.study_at, now)} (72 h)` : "carregando…"],
-        ["Meta por operação", `+R$ 3 (US$ ${i.target_usd.toFixed(2)}) líquidos · vende tudo e parte para outra`],
+        ["Meta por operação", `+R$ 4 (US$ ${i.target_usd.toFixed(2)}) líquidos · vende tudo e parte para outra`],
         ["Entradas hoje", String(i.entered_today)],
         ["Posições abertas", `${i.open} de 3`],
         ["IA (OpenAI)", i.ai ?? "—"],
