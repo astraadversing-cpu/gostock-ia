@@ -15,6 +15,7 @@ import {
   pumpFeatures,
   pumpScore,
   pumpSize,
+  pumpProfitTargetUsd,
   pumpVetoes,
   riskFromRugcheck,
   type PumpInfo,
@@ -68,6 +69,8 @@ export class PumpRoom {
   private blocked: string | null = null;
   private enabled = false;
   private thought: PumpInfo["thought"] = null;
+  /** USD-BRL quote set by the engine (for the R$ profit target). */
+  usdBrl: number | null = null;
   private ownerId: string | null = null;
   private busy = new Set<string>();
   private quoteMisses = new Map<string, number>();
@@ -379,7 +382,7 @@ export class PumpRoom {
     }
     if (!reasons.length && rt) {
       aiView = await this.ai.assess({
-        contexto: "Sala Pump: memecoin recém-lançada na pump.fun. Altíssimo risco; a maioria morre em minutos. Saída: stop -22%, meta +60%, stop móvel e tempo máximo.",
+        contexto: `Sala Pump: memecoin recém-lançada na pump.fun. Altíssimo risco; a maioria morre em minutos. Saída: stop -22%, vende tudo ao lucrar US$ ${pumpProfitTargetUsd(this.usdBrl).toFixed(2)} (R$ 15) líquidos ou +60%, stop móvel e tempo máximo.`,
         token: w.symbol ?? s.symbol,
         nome: w.name ?? s.name,
         idade_min: round1(f.ageMin),
@@ -549,7 +552,12 @@ export class PumpRoom {
       const sellsDominant = s && (s.sellsM5 ?? 0) > (s.buysM5 ?? 0) ? Number(p.sells_dominant_count) + 1 : 0;
       const peak = Math.max(Number(p.peak_value_usd ?? 0), value);
       await this.db.from("pump_positions").update({ last_value_usd: value, peak_value_usd: peak, sells_dominant_count: sellsDominant, last_check_at: new Date().toISOString() }).eq("id", id);
-      const d = evaluatePumpExit({ costBasisUsd: Number(p.cost_basis_usd), peakValueUsd: peak, openedAt: p.opened_at as string, sellsDominantCount: sellsDominant }, value, now);
+      const d = evaluatePumpExit(
+        { costBasisUsd: Number(p.cost_basis_usd), realizedUsd: Number(p.realized_pnl_usd ?? 0), peakValueUsd: peak, openedAt: p.opened_at as string, sellsDominantCount: sellsDominant },
+        value,
+        now,
+        pumpProfitTargetUsd(this.usdBrl),
+      );
       if (d.action === "exit") await this.sell({ ...p, last_value_usd: value }, d.reason);
     }
   }

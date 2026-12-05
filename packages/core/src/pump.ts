@@ -44,6 +44,12 @@ export const PUMP_RULES = {
 
 /** Exit rules (owner rule: at the profit target sell everything and move on). */
 export const PUMP_EXIT = {
+  /** Owner rule (dez/2026): net profit of at least R$ 15 → sell everything and go to the next coin. */
+  profitTargetBrl: 15,
+  /** Same target in dollars when the USD-BRL quote is unavailable. */
+  profitTargetUsdFallback: 3,
+  /** Estimated network fee of the sell, discounted before comparing with the target. */
+  sellFeeUsd: 0.05,
   stopLoss: -0.22,
   takeProfit: 0.6,
   /** Trailing: once up this much, leaving if it gives back `trailGiveBack` of the peak value. */
@@ -143,6 +149,8 @@ export function pumpSize(freeUsd: number, equityUsd: number, r = PUMP_RULES): nu
 
 export interface PumpOpen {
   costBasisUsd: number;
+  /** Already booked on the position (the buy's network fee comes in negative). */
+  realizedUsd: number;
   peakValueUsd: number;
   openedAt: string;
   sellsDominantCount: number;
@@ -150,7 +158,12 @@ export interface PumpOpen {
 
 export type PumpExit = { action: "hold"; reason: null } | { action: "exit"; reason: string };
 
-export function evaluatePumpExit(p: PumpOpen, valueUsd: number, now: number, x = PUMP_EXIT): PumpExit {
+/** Profit target in US$ from the R$ target at the current quote (fallback when the quote is missing). */
+export function pumpProfitTargetUsd(usdBrl: number | null, x = PUMP_EXIT): number {
+  return usdBrl != null && usdBrl > 0 ? Math.round((x.profitTargetBrl / usdBrl) * 100) / 100 : x.profitTargetUsdFallback;
+}
+
+export function evaluatePumpExit(p: PumpOpen, valueUsd: number, now: number, targetUsd: number = PUMP_EXIT.profitTargetUsdFallback, x = PUMP_EXIT): PumpExit {
   const basis = p.costBasisUsd;
   if (!(basis > 0)) return { action: "exit", reason: "posição sem custo registrado" };
   const ret = valueUsd / basis - 1;
@@ -159,6 +172,8 @@ export function evaluatePumpExit(p: PumpOpen, valueUsd: number, now: number, x =
   const ageMin = (now - Date.parse(p.openedAt)) / 60_000;
   const pct = (v: number) => `${v >= 0 ? "+" : ""}${Math.round(v * 100)}%`;
   if (ret <= x.stopLoss) return { action: "exit", reason: `stop: ${pct(ret)}` };
+  const netGain = valueUsd - basis + p.realizedUsd - x.sellFeeUsd;
+  if (netGain >= targetUsd) return { action: "exit", reason: `meta de lucro: +US$ ${netGain.toFixed(2)} líquido (${pct(ret)})` };
   if (ret >= x.takeProfit) return { action: "exit", reason: `meta de lucro: ${pct(ret)}` };
   if (peakRet >= x.trailArm && valueUsd <= peak * (1 - x.trailGiveBack)) return { action: "exit", reason: `stop móvel: devolveu ${Math.round(x.trailGiveBack * 100)}% do topo (${pct(ret)})` };
   if (ageMin >= x.timeStopMin && peakRet < x.timeStopMinPeak) return { action: "exit", reason: `tempo: ${x.timeStopMin} min sem decolar (${pct(ret)})` };

@@ -165,7 +165,7 @@ export default async function PumpPage() {
             <li>Precisa de compradores dominando (≥ {PUMP_RULES.minBuyRatio * 100}%), volume real e alta de 5 min sem vela vertical.</li>
             <li>RugCheck sem risco crítico, custo de ida e volta até {PUMP_RULES.maxRoundTrip * 100}% e a IA não pode vetar.</li>
             <li>Até {PUMP_RULES.positionPct * 100}% do saldo por compra (US$ {PUMP_RULES.minTradeUsd}–{PUMP_RULES.maxTradeUsd}), máximo {PUMP_RULES.maxOpen} posições.</li>
-            <li>Saída: stop {PUMP_EXIT.stopLoss * 100}%, meta +{PUMP_EXIT.takeProfit * 100}% (vende tudo), stop móvel após +{PUMP_EXIT.trailArm * 100}%, {PUMP_EXIT.timeStopMin} min sem decolar, máximo {PUMP_EXIT.maxHoldMin} min.</li>
+            <li>Saída: vende tudo ao lucrar R$ {PUMP_EXIT.profitTargetBrl} líquidos (≈ US$ {PUMP_EXIT.profitTargetUsdFallback}) ou +{PUMP_EXIT.takeProfit * 100}%, stop {PUMP_EXIT.stopLoss * 100}%, stop móvel após +{PUMP_EXIT.trailArm * 100}%, {PUMP_EXIT.timeStopMin} min sem decolar, máximo {PUMP_EXIT.maxHoldMin} min.</li>
             <li>Pausa no dia se perder {PUMP_RULES.dailyLossPct * 100}% e não recompra a mesma moeda por {PUMP_RULES.cooldownMin / 60} h.</li>
           </ul>
         </Panel>

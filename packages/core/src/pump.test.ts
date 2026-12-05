@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { evaluatePumpExit, isPumpMint, pumpFeatures, pumpScore, pumpSize, pumpVetoes, PUMP_RULES } from "./pump.ts";
+import { evaluatePumpExit, isPumpMint, pumpProfitTargetUsd, pumpFeatures, pumpScore, pumpSize, pumpVetoes, PUMP_RULES } from "./pump.ts";
 import type { Snapshot } from "./market.ts";
 
 const NOW = Date.parse("2026-12-05T20:00:00Z");
@@ -70,12 +70,12 @@ test("size: 20% of equity, capped by free cash and US$ 50, zero below US$ 2", ()
 
 test("exits: stop, profit target (sell all), trailing, time stop, max hold, sellers", () => {
   const opened = new Date(NOW - 5 * 60_000).toISOString();
-  const base = { costBasisUsd: 10, peakValueUsd: 10, openedAt: opened, sellsDominantCount: 0 };
+  const base = { costBasisUsd: 10, realizedUsd: 0, peakValueUsd: 10, openedAt: opened, sellsDominantCount: 0 };
   assert.equal(evaluatePumpExit(base, 10.5, NOW).action, "hold");
   assert.match(evaluatePumpExit(base, 7.7, NOW).reason ?? "", /^stop/);
-  assert.match(evaluatePumpExit(base, 16.2, NOW).reason ?? "", /^meta de lucro/);
+  assert.match(evaluatePumpExit(base, 16.2, NOW, 100).reason ?? "", /^meta de lucro/);
   assert.match(evaluatePumpExit({ ...base, peakValueUsd: 14 }, 11, NOW).reason ?? "", /^stop móvel/);
-  assert.equal(evaluatePumpExit({ ...base, peakValueUsd: 14 }, 12, NOW).action, "hold");
+  assert.equal(evaluatePumpExit({ ...base, peakValueUsd: 14 }, 12, NOW, 100).action, "hold");
   const old = new Date(NOW - 21 * 60_000).toISOString();
   assert.match(evaluatePumpExit({ ...base, openedAt: old, peakValueUsd: 11 }, 10.4, NOW).reason ?? "", /^tempo: 20 min/);
   assert.equal(evaluatePumpExit({ ...base, openedAt: old, peakValueUsd: 12 }, 11.8, NOW).action, "hold");
@@ -83,4 +83,15 @@ test("exits: stop, profit target (sell all), trailing, time stop, max hold, sell
   assert.match(evaluatePumpExit({ ...base, openedAt: veryOld, peakValueUsd: 13 }, 12.5, NOW).reason ?? "", /^tempo máximo/);
   assert.match(evaluatePumpExit({ ...base, sellsDominantCount: 3 }, 9.5, NOW).reason ?? "", /^compradores sumiram/);
   assert.equal(evaluatePumpExit({ ...base, sellsDominantCount: 3 }, 10.5, NOW).action, "hold");
+});
+
+test("R$ 15 net profit target: sells everything once the gain after fees reaches it", () => {
+  assert.equal(pumpProfitTargetUsd(5), 3);
+  assert.equal(pumpProfitTargetUsd(5.5), 2.73);
+  assert.equal(pumpProfitTargetUsd(null), 3);
+  const p = { costBasisUsd: 20, realizedUsd: -0.03, peakValueUsd: 20, openedAt: new Date(NOW - 3 * 60_000).toISOString(), sellsDominantCount: 0 };
+  // +US$ 3.10 on the quote, minus the buy fee and the estimated sell fee = +US$ 3.02 → sell.
+  assert.match(evaluatePumpExit(p, 23.1, NOW, 3).reason ?? "", /^meta de lucro: \+US\$ 3\.02/);
+  // +US$ 3.05 on the quote is only +US$ 2.97 after fees → keeps holding.
+  assert.equal(evaluatePumpExit(p, 23.05, NOW, 3).action, "hold");
 });
