@@ -54,7 +54,7 @@ export class SmartMoney {
   onCopyBuy: ((e: CopyEvent) => Promise<void>) | null = null;
   onCopySell: ((e: CopyEvent & { fraction: number }) => Promise<void>) | null = null;
   private copied = new Map<string, string | null>(); // wallet → display name
-  private readonly tracker: Source | null;
+  private tracker: Source | null;
   /** Called for every buy by a watched wallet (lab tracking). */
   onBuy: ((mint: string, symbol: string | null, wallets: number) => Promise<void>) | null = null;
   solUsd: number | null = null;
@@ -95,7 +95,14 @@ export class SmartMoney {
    * that are also profitable in the last 30 days. Refreshed about once a day (free plan: 2,500 requests/month).
    */
   async importLeaders(force = false) {
-    if (!this.tracker) return;
+    if (!this.tracker) {
+      // Fallback to the key saved in app_secrets (service role only), so it can be set without touching Railway.
+      const { data } = await this.db.from("app_secrets").select("value").eq("key", "solana_tracker_api_key").maybeSingle();
+      const key = (data?.value as string | undefined)?.trim();
+      if (!key) return;
+      this.tracker = new Source("solanatracker", 400, 20_000, { "x-api-key": key });
+      this.stats.leadersError = null;
+    }
     const { data: cfg } = await this.db.from("app_config").select("value").eq("key", "copy_leaders_at").maybeSingle();
     const last = cfg?.value ? Date.parse(cfg.value as string) : 0;
     this.stats.leadersAt = last ? new Date(last).toISOString() : null;
