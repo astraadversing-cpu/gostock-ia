@@ -25,7 +25,12 @@ import {
   type OpenPosition,
   type PortfolioState,
   type TokenState,
+  PUMP_RULES,
+  evaluatePumpExit,
+  pumpProfitCapUsd,
+  pumpProfitTargetUsd,
 } from "@gostock/core";
+import type { EntryRoom } from "./pump.ts";
 import { Analyst } from "./ai.ts";
 import { Jupiter, USDC_MINT, fractionOf } from "./jupiter.ts";
 import { isUrgentExit, type Executor, type SwapFill } from "./executor.ts";
@@ -53,6 +58,15 @@ const WRITE_OFF_MAX_LIQUIDITY_USD = 1_000;
 const DUST_USD = 0.05;
 
 type RealMode = "assisted" | "autonomous";
+const PUMP_EXIT_STOP = -0.2;
+
+/** Sala Pump exits (R$ 10 target, stop −20%, 90 min) in the main room's decision shape. */
+function pumpStyleExit(o: OpenPosition, value: number, now: number, usdBrl: number | null): ReturnType<typeof evaluateExit> {
+  const d = evaluatePumpExit({ costBasisUsd: o.costBasisUsd, partials: 0, peakValueUsd: o.peakValueUsd, realizedUsd: o.realizedUsd ?? 0, openedAt: o.openedAt }, value, now, pumpProfitTargetUsd(usdBrl), pumpProfitCapUsd(usdBrl));
+  if (d.action === "hold") return { action: "hold", stopRet: PUMP_EXIT_STOP };
+  if (d.action === "partial") return { action: "partial", fraction: d.fraction, reason: d.reason, stopRet: PUMP_EXIT_STOP };
+  return { action: "exit", reason: d.reason, stopRet: PUMP_EXIT_STOP };
+}
 interface EntryPlan {
   mint: string;
   symbol: string | null;
@@ -75,6 +89,8 @@ interface EntryPlan {
 }
 
 export interface HunterStats {
+  /** Latest line of reasoning of the main room (same analysis as the Sala Pump). */
+  thought?: { at: string; text: string } | null;
   analyzed: number;
   recorded: number;
   strong: number;
@@ -180,7 +196,91 @@ export class Titan {
     };
   }
 
-  // ------------------------------------------------------------------ hunt
+  // ------------------------------------------------------------------ main room = Sala Pump rules
+  /**
+   * Owner rule (dez/2026): the main room uses exactly the Sala Pump's analysis and exits (study of the pool
+   * growth, ≥ 55% conservative chance, R$ 10 target, stop −20%, 90 min), with its own wallet and books.
+   * The old score-based Hunter and copy trading are off. One coin at a time across both rooms.
+   */
+  pumpStyleRoom(): EntryRoom {
+    return {
+      key: "main",
+      label: "Sala inicial",
+      block: async () => {
+        const s = await this.settings();
+        if (!s?.trading_enabled) return "robô desligado";
+        if (s.mode === "paper") return "modo simulação";
+        const b = await this.realBlock(s);
+        await this.noteBlock(b);
+        if (b) return b;
+        const p = await this.realPortfolio();
+        if (p.openPositions >= PUMP_RULES.maxOpen) return `${p.openPositions} posições abertas (máximo ${PUMP_RULES.maxOpen})`;
+        if (p.availableUsd < PUMP_RULES.minTradeUsd) return `saldo livre abaixo de US$ ${PUMP_RULES.minTradeUsd}`;
+        const startOfDay = p.equityUsd - p.realizedTodayUsd;
+        if (p.realizedTodayUsd < 0 && -p.realizedTodayUsd >= PUMP_RULES.dailyLossPct * startOfDay) return `perda do dia passou de ${Math.round(PUMP_RULES.dailyLossPct * 100)}% (volta amanhã)`;
+        return null;
+      },
+      portfolio: async () => {
+        const p = await this.realPortfolio();
+        return { free: Math.max(0, p.availableUsd), equity: p.equityUsd, openMints: p.openMints };
+      },
+      recentlyTraded: async (mint, since) => {
+        const { count } = await this.db.from("positions").select("id", { count: "exact", head: true }).neq("mode", "paper").eq("mint", mint).gte("opened_at", since);
+        return (count ?? 0) > 0;
+      },
+      record: async (c) => {
+        this.stats.analyzed++;
+        const { data } = await this.db
+          .from("opportunities")
+          .insert({
+            user_id: await this.owner(),
+            mint: c.mint,
+            symbol: c.symbol,
+            score: c.scorePct ?? 0,
+            tier: c.decision === "entered" ? "strong" : "rejected",
+            features: c.features,
+            decision: c.decision,
+            reasons: c.reasons,
+            analysis_ms: c.analysisMs,
+            ai: c.ai,
+            size_usd: c.sizeUsd,
+            round_trip_cost: c.roundTripCost,
+          })
+          .select("id")
+          .single();
+        this.stats.recorded++;
+        return (data?.id as string) ?? null;
+      },
+      buy: async (b) => {
+        const s = await this.settings();
+        const plan: EntryPlan = {
+          mint: b.mint,
+          symbol: b.symbol,
+          sizeUsd: b.size,
+          score: b.score,
+          stopDistance: -PUMP_EXIT_STOP,
+          liquidityUsd: b.liquidity,
+          volumeM5: b.volumeM5,
+          riskLevel: (b.riskLevel as TokenState["riskLevel"]) ?? null,
+          priceUsd: b.priceUsd,
+          reason: b.reason,
+          aiThesis: b.aiThesis,
+          opportunityId: b.candidateId,
+          quotedTokenAtomic: b.quotedTokenAtomic,
+          quotedSellUsd: b.quotedSellUsd,
+          roundTripCost: b.roundTripCost,
+        };
+        if (s?.mode === "assisted") await this.requestApproval(plan);
+        else await this.openReal(plan, "autonomous", null);
+      },
+      note: (text) => {
+        this.stats.thought = { at: new Date().toISOString(), text: text.slice(0, 300) };
+        this.stats.lastCycleAt = new Date().toISOString();
+      },
+    };
+  }
+
+  // ------------------------------------------------------------------ hunt (old score-based Hunter, off since dez/2026)
   async hunt() {
     const started = Date.now();
     await this.expireApprovals();
@@ -619,7 +719,7 @@ export class Titan {
         lpUnlocked: Boolean(p.entry_lp_unlocked),
         copied: Boolean(p.copied_from),
       };
-      const d = evaluateExit(open, value, t, now, brlTargetsUsd(this.usdBrl));
+      const d = isReal ? pumpStyleExit(open, value, now, this.usdBrl) : evaluateExit(open, value, t, now, brlTargetsUsd(this.usdBrl));
       await this.db
         .from("positions")
         .update({

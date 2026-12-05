@@ -8,6 +8,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
+  PUMP_EXIT,
   PUMP_RULES,
   classifyPumpSetup,
   effectiveRisk,
@@ -41,7 +42,60 @@ const STUDY_EVERY_MS = 30 * 60_000;
 /** Round-trip cost assumed before the real Jupiter quote (then re-checked with the real one). */
 const ROUND_TRIP_GUESS = 0.03;
 
+/** What a room plugs into the shared analysis (Sala Pump itself, or the main room with its own wallet). */
+export interface EntryRoom {
+  key: "pump" | "main";
+  /** Plain-words name for texts ("Sala Pump", "sala inicial"). */
+  label: string;
+  /** Null when a new entry may happen; otherwise why not. */
+  block(): Promise<string | null>;
+  portfolio(): Promise<{ free: number; equity: number; openMints: Set<string> }>;
+  /** Opened in this room since `sinceIso` (quarantine). */
+  recentlyTraded(mint: string, sinceIso: string): Promise<boolean>;
+  record(c: RoomCandidate): Promise<string | null>;
+  buy(b: RoomBuy): Promise<void>;
+  /** Latest line of reasoning, shown in the app. */
+  note(text: string): void;
+}
+
+export interface RoomCandidate {
+  mint: string;
+  symbol: string | null;
+  name: string | null;
+  scorePct: number | null;
+  decision: "entered" | "rejected" | "vetoed";
+  reasons: string[];
+  features: Record<string, unknown>;
+  ai: unknown;
+  sizeUsd: number | null;
+  roundTripCost: number | null;
+  analysisMs: number;
+}
+
+export interface RoomBuy {
+  mint: string;
+  symbol: string | null;
+  name: string | null;
+  size: number;
+  target: number;
+  score: number;
+  reason: string;
+  aiThesis: string | null;
+  candidateId: string | null;
+  quotedTokenAtomic: string;
+  quotedSellUsd: number;
+  roundTripCost: number;
+  mcap: number | null;
+  liquidity: number | null;
+  priceUsd: number | null;
+  volumeM5: number | null;
+  riskLevel: string | null;
+  graduated: boolean;
+}
+
 export class PumpRoom {
+  /** Owner rule (dez/2026): the main room runs exactly this analysis with its own wallet (set by the engine). */
+  mainRoom: EntryRoom | null = null;
   private watching = 0;
   private setupsNow = 0;
   private analyzed = 0;
@@ -150,34 +204,71 @@ export class PumpRoom {
     const setups = views.filter((s) => s.v.group).sort((a, b) => (b.v.poolGrowth ?? 0) - (a.v.poolGrowth ?? 0));
     this.setupsNow = setups.length;
 
+    const rooms: EntryRoom[] = [];
     if (!this.enabled) {
       this.blocked = null;
       this.think(`Robô desligado. Estudando ${rows.length} moedas monitoradas: ${setups.length} com pool crescendo forte agora.`);
-      return;
+    } else rooms.push(this.selfRoom());
+    if (this.mainRoom) rooms.push(this.mainRoom);
+
+    for (const room of rooms) {
+      if (!this.study) {
+        if (room.key === "pump") this.blocked = "estudo do histórico ainda não carregou";
+        room.note("Sem estudo do histórico, não entro em nada. Tentando de novo em instantes.");
+        continue;
+      }
+      const block = await room.block();
+      if (room.key === "pump") this.blocked = block;
+      if (block) {
+        room.note(`Entradas em espera: ${block}. ${setups.length} moeda(s) com pool crescendo forte agora.`);
+        continue;
+      }
+      if (!setups.length) {
+        const close = views.filter((s) => (s.v.poolGrowth ?? 0) > 0.05 && (s.v.priceGrowth ?? 0) > 0.05).length;
+        room.note(`Estudei ${rows.length} moedas com pool: nenhuma com pool +15% e preço +10% em 30 min agora${close ? ` (${close} crescendo devagar)` : ""}. Sigo esperando a alta certa.`);
+        continue;
+      }
+      let lastReason: string | null = null;
+      for (const s of setups.slice(0, MAX_FINALISTS)) {
+        if (await room.block()) break;
+        lastReason = await this.consider(room, s.x, s.v);
+        if (!lastReason) break;
+      }
+      if (lastReason) room.note(lastReason);
     }
-    if (!this.study) {
-      this.blocked = "estudo do histórico ainda não carregou";
-      this.think("Sem estudo do histórico, não entro em nada. Tentando de novo em instantes.");
-      return;
-    }
-    const block = await this.entryBlock();
-    this.blocked = block;
-    if (block) {
-      this.think(`Entradas em espera: ${block}. ${setups.length} moeda(s) com pool crescendo forte agora.`);
-      return;
-    }
-    if (!setups.length) {
-      const close = views.filter((s) => (s.v.poolGrowth ?? 0) > 0.05 && (s.v.priceGrowth ?? 0) > 0.05).length;
-      this.think(`Estudei ${rows.length} moedas com pool: nenhuma com pool +15% e preço +10% em 30 min agora${close ? ` (${close} crescendo devagar)` : ""}. Sigo esperando a alta certa.`);
-      return;
-    }
-    let lastReason: string | null = null;
-    for (const s of setups.slice(0, MAX_FINALISTS)) {
-      if (await this.entryBlock()) break;
-      lastReason = await this.consider(s.x, s.v);
-      if (!lastReason) return;
-    }
-    if (lastReason) this.think(lastReason);
+  }
+
+  /** The Sala Pump's own wallet and tables as an EntryRoom. */
+  private selfRoom(): EntryRoom {
+    return {
+      key: "pump",
+      label: "Sala Pump",
+      block: () => this.entryBlock(),
+      portfolio: () => this.portfolio(),
+      recentlyTraded: async (mint, since) => {
+        const { count } = await this.db.from("pump_positions").select("id", { count: "exact", head: true }).eq("mint", mint).gte("opened_at", since);
+        return (count ?? 0) > 0;
+      },
+      record: async (c) => {
+        const { data } = await this.db
+          .from("pump_candidates")
+          .insert({ user_id: await this.owner(), mint: c.mint, symbol: c.symbol, name: c.name, score: c.scorePct, decision: c.decision, reasons: c.reasons, features: c.features, ai: c.ai, size_usd: c.sizeUsd })
+          .select("id")
+          .single();
+        return (data?.id as string) ?? null;
+      },
+      buy: (b) => this.buy(b),
+      note: (text) => this.think(text),
+    };
+  }
+
+  /** Mints held right now in either room: one coin at a time across both (owner rule, dez/2026). */
+  private async heldAnywhere(): Promise<Set<string>> {
+    const [{ data: a }, { data: b }] = await Promise.all([
+      this.db.from("pump_positions").select("mint").in("status", ["open", "closing", "exit_stuck"]),
+      this.db.from("positions").select("mint").neq("mode", "paper").in("status", ["open", "closing", "exit_stuck"]),
+    ]);
+    return new Set([...(a ?? []), ...(b ?? [])].map((r) => r.mint as string));
   }
 
   private rollDay() {
@@ -223,7 +314,8 @@ export class PumpRoom {
   }
 
   /** Returns null when it bought; otherwise the plain-words reason it stayed out. */
-  private async consider(x: LiveSetup, v: SetupView): Promise<string | null> {
+  private async consider(room: EntryRoom, x: LiveSetup, v: SetupView): Promise<string | null> {
+    const t0 = Date.now();
     const sym = x.symbol ?? `${x.mint.slice(0, 4)}…`;
     const group = v.group!;
     const maxTarget = pumpProfitTargetUsd(this.usdBrl);
@@ -232,11 +324,11 @@ export class PumpRoom {
     let rt: Awaited<ReturnType<Jupiter["roundTrip"]>> | null = null;
     let aiView: Awaited<ReturnType<Analyst["assess"]>> = null;
 
-    const p = await this.portfolio();
+    const p = await room.portfolio();
     if (p.openMints.has(x.mint)) return `${sym}: já estou nela.`;
+    if ((await this.heldAnywhere()).has(x.mint)) return `${sym}: a outra sala já está nela (uma moeda por vez).`;
     const since = new Date(Date.now() - PUMP_RULES.cooldownMin * 60_000).toISOString();
-    const { count: recent } = await this.db.from("pump_positions").select("id", { count: "exact", head: true }).eq("mint", x.mint).gte("opened_at", since);
-    if ((recent ?? 0) > 0) reasons.push("já operada nas últimas 2 h (quarentena)");
+    if (await room.recentlyTraded(x.mint, since)) reasons.push("já operada nas últimas 2 h (quarentena)");
 
     // 1) Study: size and a profit target proportional to it (up to R$ 15) with a good conservative chance.
     let plan = reasons.length ? null : planPumpEntry({ study: this.study, group, equityUsd: p.equity, freeUsd: p.free, maxTargetUsd: maxTarget, roundTrip: ROUND_TRIP_GUESS });
@@ -283,7 +375,7 @@ export class PumpRoom {
     const target = pl?.targetUsd ?? maxTarget;
     if (!reasons.length && pl && rt) {
       aiView = await this.ai.assess({
-        contexto: `Sala Pump: memecoin com pool já crescendo forte. Plano: comprar US$ ${pl.sizeUsd.toFixed(2)} e vender tudo automaticamente ao lucrar +US$ ${target.toFixed(2)} (R$ 4) líquidos; stop -20%; no máximo 90 min. ` +
+        contexto: `${room.label}: memecoin com pool já crescendo forte. Plano: comprar US$ ${pl.sizeUsd.toFixed(2)} e vender tudo automaticamente ao lucrar +US$ ${target.toFixed(2)} (R$ ${PUMP_EXIT.profitCapBrl}) líquidos; stop -20%; no máximo 90 min. ` +
           "O estudo do histórico de 72 h (snapshots de 1 min) diz com que frequência setups iguais atingiram a alta necessária antes do stop. Seja cético: diga contra se os números parecerem pump artificial, distribuição ou exaustão.",
         token: x.symbol,
         nome: x.name,
@@ -314,29 +406,26 @@ export class PumpRoom {
     }
 
     const studyNote = pl ? `meta +US$ ${pl.targetUsd.toFixed(2)}; alta necessária +${(pl.move * 100).toFixed(1)}%; estudo: ${Math.round(pl.chance.p * 100)}% bateram antes do stop (conservador ${Math.round(pl.chance.lower * 100)}%, ${pl.chance.mints} moedas)` : null;
-    const { data: cand } = await this.db
-      .from("pump_candidates")
-      .insert({
-        user_id: await this.owner(),
-        mint: x.mint,
-        symbol: x.symbol,
-        name: x.name,
-        score: pl ? Math.round(pl.chance.lower * 100) : null,
-        decision,
-        reasons: decision === "entered" ? [studyNote] : reasons,
-        features: { group, pool_growth: v.poolGrowth, price_growth: v.priceGrowth, from_high: v.fromHigh, buy_ratio: v.buyRatio, pool_usd: x.l, mcap: x.mcap, rugcheck: risk, round_trip_cost: rt?.cost ?? null, plan: pl, target_usd: target },
-        ai: aiView,
-        size_usd: decision === "entered" && pl ? pl.sizeUsd : null,
-      })
-      .select("id")
-      .single();
+    const candId = await room.record({
+      mint: x.mint,
+      symbol: x.symbol,
+      name: x.name,
+      scorePct: pl ? Math.round(pl.chance.lower * 100) : null,
+      decision,
+      reasons: decision === "entered" ? [studyNote!] : reasons,
+      features: { group, pool_growth: v.poolGrowth, price_growth: v.priceGrowth, from_high: v.fromHigh, buy_ratio: v.buyRatio, pool_usd: x.l, mcap: x.mcap, rugcheck: risk, round_trip_cost: rt?.cost ?? null, plan: pl, target_usd: target },
+      ai: aiView,
+      sizeUsd: decision === "entered" && pl ? pl.sizeUsd : null,
+      roundTripCost: rt?.cost ?? null,
+      analysisMs: Date.now() - t0,
+    });
 
     if (decision !== "entered" || !pl || !rt) {
       return `${sym} (pool ${pct1(v.poolGrowth)}% em 30 min): ${decision === "rejected" ? "a IA vetou" : "fiquei de fora"} — ${reasons[0] ?? "sem cotação"}.`;
     }
     const why = `pool ${fmtPct(v.poolGrowth)} e preço ${fmtPct(v.priceGrowth)} em 30 min; ${studyNote}; custo ida e volta ${(rt.cost * 100).toFixed(1)}%`;
-    this.think(`Entrando em ${sym} com US$ ${pl.sizeUsd.toFixed(2)} para buscar +US$ ${target.toFixed(2)}: ${aiView ? aiView.thesis.slice(0, 140) : why}`);
-    await this.buy({ mint: x.mint, symbol: x.symbol, name: x.name, size: pl.sizeUsd, target: pl.targetUsd, score: Math.round(pl.chance.lower * 100), reason: why, aiThesis: aiView?.thesis ?? null, candidateId: (cand?.id as string) ?? null, quotedSellUsd: rt.sellUsd, mcap: x.mcap, liquidity: x.l, graduated: true });
+    room.note(`Entrando em ${sym} com US$ ${pl.sizeUsd.toFixed(2)} para buscar +US$ ${target.toFixed(2)}: ${aiView ? aiView.thesis.slice(0, 140) : why}`);
+    await room.buy({ mint: x.mint, symbol: x.symbol, name: x.name, size: pl.sizeUsd, target: pl.targetUsd, score: Math.round(pl.chance.lower * 100), reason: why, aiThesis: aiView?.thesis ?? null, candidateId: candId, quotedTokenAtomic: rt.tokenAtomic, quotedSellUsd: rt.sellUsd, roundTripCost: rt.cost, mcap: x.mcap, liquidity: x.l, priceUsd: x.p ?? null, volumeM5: x.vol_m5 ?? null, riskLevel: risk ?? null, graduated: true });
     return null;
   }
 
@@ -351,7 +440,7 @@ export class PumpRoom {
     if (fill.landed && fill.solDelta !== 0) await this.wallet.postLedger(this.wallet.solFeeEntries(fill.solDelta), "order_fee", orderId, "taxa de rede");
   }
 
-  private async buy(plan: { mint: string; symbol: string | null; name: string | null; size: number; target: number; score: number; reason: string; aiThesis: string | null; candidateId: string | null; quotedSellUsd: number; mcap: number | null; liquidity: number | null; graduated: boolean }) {
+  private async buy(plan: RoomBuy) {
     const owner = await this.owner();
     const l = await this.wallet.ledger();
     if ((l["available:USDC"] ?? 0) < plan.size) return;
@@ -425,7 +514,7 @@ export class PumpRoom {
     await this.db.from("pump_orders").update({ status: "finalized", position_id: pos?.id ?? null, actual_out: fill.outputReceived.toString(), fee_sol: -fill.solDelta, fee_usd: feeUsd, finalized_at: new Date().toISOString() }).eq("id", order.id);
     this.enteredToday++;
     this.openCount++;
-    await this.alert("success", "BUY_EXECUTED", "COMPRA EXECUTADA", `${sym}: US$ ${spent.toFixed(2)} da carteira da sala, confirmada on-chain. Vende tudo automaticamente ao lucrar +US$ ${plan.target.toFixed(2)} (R$ 4). ${plan.reason}.`, { mint: plan.mint, size_usd: spent, signature: fill.signature });
+    await this.alert("success", "BUY_EXECUTED", "COMPRA EXECUTADA", `${sym}: US$ ${spent.toFixed(2)} da carteira da sala, confirmada on-chain. Vende tudo automaticamente ao lucrar +US$ ${plan.target.toFixed(2)} (R$ ${PUMP_EXIT.profitCapBrl}). ${plan.reason}.`, { mint: plan.mint, size_usd: spent, signature: fill.signature });
     this.log("info", "sala pump: compra executada", { symbol: sym, spent, signature: fill.signature });
   }
 

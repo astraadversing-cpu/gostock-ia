@@ -109,7 +109,7 @@ export default async function CopyTraderPage() {
       <AutoRefresh everyMs={8_000} />
       <PageHeader
         title="Copy Trader"
-        subtitle="Os traders com mais lucro nos últimos 90 dias que continuam lucrando nos últimos 30. Quando um deles compra ou vende, o robô copia em segundos, sempre com os filtros de segurança ligados."
+        subtitle="Cópias DESLIGADAS: desde dez/2026 a sala inicial segue as mesmas regras da Sala Pump. Os traders com mais lucro continuam sendo acompanhados aqui só como informação."
       >
         <span className={`chip ${live ? "text-[#1fd17a] border-[#1fd17a]/40" : "text-muted border-line"}`}>
           <span className={`h-1.5 w-1.5 rounded-full ${live ? "bg-current animate-pulse" : "bg-[#ff4d5e]"}`} />

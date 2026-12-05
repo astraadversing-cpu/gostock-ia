@@ -71,6 +71,8 @@ export interface WorkerInfo {
     ai_stats?: { answered: number; failed: number; lastError: string | null; lastAnswerAt: string | null };
     /** Why real entries are on hold (real modes only). */
     blocked?: string | null;
+    /** Latest reasoning of the main room (same analysis as the Sala Pump). */
+    thought?: { at: string; text: string } | null;
   };
   /** Trading wallet state (public address only; the secret never leaves the worker). */
   wallet?: {

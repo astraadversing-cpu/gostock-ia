@@ -53,10 +53,9 @@ if (titan) {
   titan.smartBuyers = (minutes) => smart.recentBuyers(minutes);
   titan.priceFallback = (mints) => market.prices(mints);
   smart.onBuy = (mint, symbol, wallets) => titan.trackSmart(mint, symbol, wallets);
-  // Copy trading: copied top traders' buys and sells are mirrored in real time.
   titan.refreshToken = (mint) => market.refreshToken(mint);
-  smart.onCopyBuy = (e) => titan.copyBuy(e);
-  smart.onCopySell = (e) => titan.copySell(e);
+  // Copy trading OFF (owner rule, dez/2026): the main room follows the Sala Pump rules. Leaders keep being
+  // watched for information only; titan.copyBuy/copySell stay in the code but are not wired.
 }
 // Rendimento do saldo parado: 50% of the free USDC earns interest in Jupiter Lend, pulled back when needed.
 const earn = jupiter ? new Earn(supabase, wallet, jupiter.source, (level, msg, extra) => log(level, msg, extra)) : null;
@@ -68,6 +67,8 @@ if (earn) {
 const pumpWallet = new WalletService(supabase, rpc, (level, msg, extra) => log(level, msg, extra), undefined, PUMP_BOOK);
 const pumpAnalyst = new Analyst(process.env.OPENAI_API_KEY);
 const pump = jupiter ? new PumpRoom(supabase, jupiter, pumpAnalyst, pumpWallet, new Executor(jupiter, pumpWallet), (level, msg, extra) => log(level, msg, extra)) : null;
+// Main room = same analysis and exits as the Sala Pump, with its own wallet (owner rule, dez/2026).
+if (pump && titan) pump.mainRoom = titan.pumpStyleRoom();
 const fxSource = new Source("fx", 2_000, 8_000);
 const fx: NonNullable<WorkerInfo["fx"]> = { usd_brl: null, sol_usd: null, at: null, source: "AwesomeAPI (USD-BRL) · Jupiter (SOL)" };
 let lastError: string | null = null;
@@ -411,8 +412,9 @@ modules.ai = analyst.enabled;
 log("info", "analista de IA", { model: analyst.model, status: analyst.disabledReason ?? "ativo" });
 if (titan && jupiter) {
   log("info", "jupiter ativo");
-  setTimeout(() => loop(() => titan.hunt(), 60_000, "titan.hunt"), 45_000);
-  loop(() => titan.manage(), 30_000, "titan.manage");
+  // Entries come from the Sala Pump analysis (pump.hunt feeds both rooms); the old score Hunter is off.
+  // Exits every 5 s, like the Sala Pump: a fixed R$ target on a fast coin is easy to miss between checks.
+  loop(() => titan.manage(), 5_000, "titan.manage");
   setTimeout(() => loop(() => titan.updateOutcomes(), 60_000, "titan.lab"), 20_000);
   setTimeout(() => loop(() => titan.sweepRent(), 600_000, "titan.rent"), 90_000);
   loop(() => titan.dailySummary(), 120_000, "titan.daily");
