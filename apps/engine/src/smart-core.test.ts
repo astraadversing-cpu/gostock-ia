@@ -79,3 +79,14 @@ test("copy trading: share of the balance a sell transaction sold", () => {
   const buy = tx(1.5, 1, [[MEME, "250"]], [[MEME, "1000"]]);
   assert.equal(soldFraction(buy, W, MEME), null);
 });
+
+test("stablecoin and staked-SOL swaps are not trades; memecoins bought with USDG are", () => {
+  const USDG = "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH";
+  // USDG → SOL: a treasury move, not a memecoin trade
+  assert.equal(tradeFromTx(tx(1, 12, [[USDG, "1000000000"]], [[USDG, "0"]]), W, 100), null);
+  // USDG → MEME: a buy worth 500 USDG = 5 SOL at US$ 100
+  const t = tradeFromTx(tx(1, 1, [[USDG, "500000000"], [MEME, "0"]], [[USDG, "0"], [MEME, "777"]]), W, 100);
+  assert.equal(t?.side, "buy");
+  assert.equal(t?.mint, MEME);
+  assert.ok(Math.abs((t?.sol ?? 0) - 5) < 1e-9);
+});

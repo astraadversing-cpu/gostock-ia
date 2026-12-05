@@ -5,6 +5,22 @@ import { USDC_MINT, deltasFor, type ParsedTx } from "./solana.ts";
 
 export const WSOL_MINT = "So11111111111111111111111111111111111111112";
 const QUOTES = new Set([WSOL_MINT, USDC_MINT]);
+/** Other dollar stablecoins: count as the quote leg (≈ US$ 1), never as the traded token. */
+const STABLES = new Set([
+  "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", // USDT
+  "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH", // USDG
+  "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo", // PYUSD
+  "USDSwr9ApdHk5bvJKMjzff41FfuX8bSxdKcR81vTwcA", // USDS
+]);
+/** Liquid-staking SOL: count as the quote leg (≈ 1 SOL), never as the traded token. */
+const STAKED_SOL = new Set([
+  "Bybit2vBJGhPF52GBdNaQfUJ6ZpThSgHBobjWZpLPb4B", // bbSOL
+  "mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So", // mSOL
+  "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn", // JitoSOL
+  "bSo13r4TkiE4KumL71LsHTPpL2euBYLFx6h9HP3piy1", // bSOL
+  "jupSoLaHXQiZZTSfEWMTRRgpnyFm8f6sZdosWBjx93v", // JupSOL
+  "5oVNBeEEQvYi1cX3ir8Dx5n1P7pdxydbGF2X4TxVusJm", // INF
+]);
 
 export interface Trade {
   mint: string;
@@ -24,10 +40,15 @@ export function tradeFromTx(tx: ParsedTx, wallet: string, solUsd: number | null)
   if (w) quote += Number(w.atomic) / 1e9;
   const u = d.tokens.get(USDC_MINT);
   if (u && solUsd && solUsd > 0) quote += Number(u.atomic) / 1e6 / solUsd;
+  for (const [mint, v] of d.tokens) {
+    const ui = Number(v.atomic) / 10 ** v.decimals;
+    if (STABLES.has(mint) && solUsd && solUsd > 0) quote += ui / solUsd;
+    else if (STAKED_SOL.has(mint)) quote += ui;
+  }
 
   let best: { mint: string; atomic: bigint } | null = null;
   for (const [mint, v] of d.tokens) {
-    if (QUOTES.has(mint) || v.atomic === 0n) continue;
+    if (QUOTES.has(mint) || STABLES.has(mint) || STAKED_SOL.has(mint) || v.atomic === 0n) continue;
     const abs = v.atomic < 0n ? -v.atomic : v.atomic;
     if (!best || abs > (best.atomic < 0n ? -best.atomic : best.atomic)) best = { mint, atomic: v.atomic };
   }
