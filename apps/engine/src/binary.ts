@@ -380,8 +380,70 @@ export class BinaryTrader {
   }
 
   /** Options accounts from before Deriv's new platform (e.g. CR…): shown so the total matches the Deriv app. */
+  private lastProbe = 0;
+
+  /**
+   * Diagnostic (dez/2026): the owner's money is in the older Deriv structure (CR account + app wallet), which the
+   * new API does not show. Checks whether the classic WebSocket API (the one CryptoMom used) accepts this token,
+   * and records what it sees (account ids and balances only) plus the migration status.
+   */
+  private async legacyProbe() {
+    if (!this.creds || Date.now() - this.lastProbe < 600_000) return;
+    this.lastProbe = Date.now();
+    const out: Record<string, unknown> = {};
+    try {
+      out.migration = await this.rest("/trading/v1/options/legacy/migration-status", this.creds);
+    } catch (e) {
+      out.migration = `erro: ${(e as Error).message.slice(0, 120)}`;
+    }
+    const ids = [...new Set([/^\d+$/.test(this.creds.appId) ? this.creds.appId : null, "1089"].filter(Boolean) as string[])];
+    for (const appId of ids) {
+      out[`ws_${appId}`] = await new Promise<unknown>((resolve) => {
+        let ws: WebSocket;
+        const done = (v: unknown) => {
+          clearTimeout(t);
+          try {
+            ws?.close();
+          } catch {}
+          resolve(v);
+        };
+        const t = setTimeout(() => done("tempo esgotado"), 15_000);
+        try {
+          ws = new WebSocket(`wss://ws.derivws.com/websockets/v3?app_id=${appId}`);
+        } catch (e) {
+          return done(`erro: ${(e as Error).message}`);
+        }
+        const res: Record<string, unknown> = {};
+        ws.onopen = () => ws.send(JSON.stringify({ authorize: this.creds!.token, req_id: 1 }));
+        ws.onerror = () => done("erro de conexão");
+        ws.onmessage = (ev) => {
+          const m = JSON.parse(String(ev.data)) as Record<string, any>;
+          if (m.error) return done({ ...res, erro: `${m.msg_type}: ${m.error.code} ${m.error.message}` });
+          if (m.msg_type === "authorize") {
+            const a = m.authorize ?? {};
+            res.authorize = {
+              loginid: a.loginid,
+              balance: a.balance,
+              currency: a.currency,
+              scopes: a.scopes,
+              accounts: (a.account_list ?? []).map((x: Record<string, unknown>) => ({ id: x.loginid, cur: x.currency, virtual: x.is_virtual, cat: x.account_category, type: x.account_type, disabled: x.is_disabled })),
+            };
+            ws.send(JSON.stringify({ balance: 1, account: "all", req_id: 2 }));
+          } else if (m.msg_type === "balance") {
+            const accs = (m.balance?.accounts ?? {}) as Record<string, Record<string, unknown>>;
+            res.balances = Object.fromEntries(Object.entries(accs).map(([k, v]) => [k, { b: v.balance, cur: v.currency, type: v.type, virtual: v.demo_account }]));
+            done(res);
+          }
+        };
+      });
+    }
+    this.info.legacy_probe = JSON.stringify(out).slice(0, 1800);
+    this.log("info", "deriv: teste da API clássica", { result: this.info.legacy_probe.slice(0, 400) });
+  }
+
   private async refreshLegacy() {
     if (!this.creds) return;
+    await this.legacyProbe().catch((e) => (this.info.legacy_probe = `erro: ${(e as Error).message}`));
     try {
       const raw = (await this.rest("/trading/v1/options/legacy/accounts", this.creds)) as { loginids?: Record<string, Record<string, unknown>[]> } | null;
       this.info.legacy_raw = String(JSON.stringify(raw) ?? "vazio").slice(0, 600);

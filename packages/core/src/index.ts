@@ -146,6 +146,8 @@ export interface BinaryInfo {
   /** Raw (truncated) API answers, ids and balances only, for diagnosing formats. */
   wallets_raw?: string | null;
   legacy_raw?: string | null;
+  /** Diagnostic: what the classic Deriv WebSocket API sees for this token (ids and balances only). */
+  legacy_probe?: string | null;
   /** "sem_permissao" when the token has no Payments scope. */
   wallets_error?: string | null;
 }
