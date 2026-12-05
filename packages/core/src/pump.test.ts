@@ -102,24 +102,20 @@ test("plan: fixed R$ 4 target, about US$ 10 per trade, refused when the chance i
   assert.match(small.reason!, /^estudo ainda pequeno/);
 });
 
-test("R$ 4 / R$ 10 in dollars follow the quote", () => {
-  assert.equal(pumpProfitTargetUsd(5), 0.8);
+test("R$ 10 in dollars follows the quote", () => {
+  assert.equal(pumpProfitTargetUsd(5), 2);
   assert.equal(pumpProfitCapUsd(5), 2);
-  assert.equal(pumpProfitTargetUsd(null), 0.71);
+  assert.equal(pumpProfitTargetUsd(null), 1.79);
 });
 
-test("exits: half at +R$ 4, rest to +R$ 10 or 10% off its top, stop −20%, 90 minutes", () => {
+test("exits: sells everything at +R$ 10 net, stop −20%, 90 minutes", () => {
   const p = { costBasisUsd: 10, peakValueUsd: 10, realizedUsd: -0.01, openedAt: new Date(NOW - 10 * 60_000).toISOString() };
-  const half = evaluatePumpExit(p, 10.85, NOW, 0.8, 2);
-  assert.equal(half.action, "partial");
-  assert.match(half.reason ?? "", /^R\$ 4 atingidos/);
-  assert.equal(evaluatePumpExit(p, 10.8, NOW, 0.8, 2).action, "hold");
-  const runner = { costBasisUsd: 5, partials: 1, peakValueUsd: 5.9, realizedUsd: 0.41, openedAt: p.openedAt };
-  assert.match(evaluatePumpExit(runner, 6.62, NOW, 0.8, 2).reason ?? "", /^meta de R\$ 10/);
-  assert.match(evaluatePumpExit({ ...runner, peakValueUsd: 6.2 }, 5.55, NOW, 0.8, 2).reason ?? "", /^stop móvel/);
-  assert.equal(evaluatePumpExit(runner, 5.8, NOW, 0.8, 2).action, "hold");
-  assert.match(evaluatePumpExit(p, 7.9, NOW, 0.8, 2).reason ?? "", /^stop/);
-  assert.match(evaluatePumpExit({ ...p, openedAt: new Date(NOW - 91 * 60_000).toISOString() }, 10.3, NOW, 0.8, 2).reason ?? "", /^tempo máximo de 90 min/);
+  const d = evaluatePumpExit(p, 12.05, NOW, 2, 2);
+  assert.equal(d.action, "exit");
+  assert.match(d.reason ?? "", /^meta de R\$ 10/);
+  assert.equal(evaluatePumpExit({ ...p, peakValueUsd: 11.9 }, 11.0, NOW, 2, 2).action, "hold");
+  assert.match(evaluatePumpExit(p, 7.9, NOW, 2, 2).reason ?? "", /^stop/);
+  assert.match(evaluatePumpExit({ ...p, openedAt: new Date(NOW - 91 * 60_000).toISOString() }, 10.3, NOW, 2, 2).reason ?? "", /^tempo máximo de 90 min/);
 });
 
 test("PQC case: account rent is not a loss, so the target triggers at the real amount", async () => {
@@ -129,5 +125,5 @@ test("PQC case: account rent is not a loss, so the target triggers at the real a
   assert.equal(refundableRentUsd(0.087, "2026-12-05T22:05:00Z"), 0);
   const p = { costBasisUsd: 6.06, peakValueUsd: 6.6, realizedUsd: -0.087 + rent, openedAt: new Date(NOW - 8 * 60_000).toISOString() };
   // peak seen on PQC: 6.7228 → net ≈ +0.64 ≥ 0.53 → first sale happens (before the fix it held at +0.526)
-  assert.equal(evaluatePumpExit(p, 6.7228, NOW, 0.53, 1.33).action, "partial");
+  assert.equal(evaluatePumpExit(p, 6.7228, NOW, 0.53, 0.53).action, "exit");
 });

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import QRCode from "qrcode";
 import { ArrowDownToLine, ArrowUpFromLine, Bot, BrainCircuit, FlaskConical, History, Rocket, ShieldAlert, Wallet } from "lucide-react";
-import { PUMP_EXIT, PUMP_RULES, pumpProfitCapUsd, pumpProfitTargetUsd, refundableRentUsd, type PumpStudy, type WorkerInfo } from "@gostock/core";
+import { PUMP_EXIT, PUMP_RULES, pumpProfitCapUsd, refundableRentUsd, type PumpStudy, type WorkerInfo } from "@gostock/core";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { Empty, PageHeader, Panel, fmtDateTime } from "@/components/ui";
 import { createSupabaseServer } from "@/lib/supabase/server";
@@ -40,7 +40,6 @@ export default async function PumpPage() {
     supabase.from("worker_heartbeats").select("info").order("last_seen", { ascending: false }).limit(1).maybeSingle(),
   ]);
   const usdBrl = ((hb?.info ?? {}) as WorkerInfo).fx?.usd_brl ?? null;
-  const targetUsd = pumpProfitTargetUsd(usdBrl);
   const capUsd = pumpProfitCapUsd(usdBrl);
   const study = (studyRow?.result ?? null) as PumpStudy | null;
   const grp = (k: string) => study?.groups.find((g) => g.group === k) ?? null;
@@ -110,7 +109,7 @@ export default async function PumpPage() {
                       <p className={tone(ret)}>{`${ret >= 0 ? "+" : ""}${(ret * 100).toFixed(1)}%`}</p>
                       <p className="text-muted">custo {usd(basis)}</p>
                       <p className={tone(net)}>líquido {net >= 0 ? "+" : "−"}{brl(Math.abs(net))}</p>
-                      <p className="text-[#CFFF6B]">{n(p.partials) > 0 ? `metade vendida · resto até +${brl(capUsd)}` : `vende metade em +${brl(targetUsd)}`}</p>
+                      <p className="text-[#CFFF6B]">{n(p.partials) > 0 ? `metade vendida · resto até +${brl(capUsd)}` : `vende tudo em +${brl(capUsd)}`}</p>
                       <div className="mt-1">
                         <ClosePosition id={p.id} />
                       </div>
@@ -183,7 +182,7 @@ export default async function PumpPage() {
             <li>Meta fixa de +R$ {PUMP_EXIT.profitTargetBrl} líquidos por operação: só entra se o estudo der chance conservadora de {PUMP_RULES.minProbLower * 100}% ou mais de chegar lá antes do stop, com resultado esperado positivo (já descontando taxas e custo).</li>
             <li>Tamanho: o valor com melhor resultado esperado entre partes do saldo e US$ 8–15 (com a meta de R$ 4, cerca de US$ 10 por operação); máximo {PUMP_RULES.maxOpen} posições.</li>
             <li>RugCheck sem risco crítico, custo de ida e volta até {PUMP_RULES.maxRoundTrip * 100}% e a IA não pode vetar.</li>
-            <li>Saída: ao lucrar +R$ {PUMP_EXIT.profitTargetBrl} vende metade e garante o lucro; a outra metade segue até +R$ {PUMP_EXIT.profitCapBrl} no total, ou sai se cair 10% do topo ou voltar ao preço de entrada; stop {PUMP_EXIT.stopLoss * 100}%; no máximo {PUMP_EXIT.maxHoldMin} min (igual ao estudo).</li>
+            <li>Saída: ao lucrar +R$ {PUMP_EXIT.profitCapBrl} vende tudo na hora e parte para outra; stop {PUMP_EXIT.stopLoss * 100}%; no máximo {PUMP_EXIT.maxHoldMin} min (igual ao estudo).</li>
             <li>Pausa no dia se perder {PUMP_RULES.dailyLossPct * 100}% e não recompra a mesma moeda por {PUMP_RULES.cooldownMin / 60} h.</li>
           </ul>
         </Panel>

@@ -300,12 +300,11 @@ export const COPY_MAX_HOLD_H = 6;
 export const COPY_TRAIL = 0.3;
 
 /**
- * Owner rule (dez/2026), both rooms, profit in REAIS net of fees:
- * at +R$ 4 it sells HALF (that profit is locked in); the other half keeps running and is sold at +R$ 10 in total,
- * or when it falls 10% from its top, or if it comes back to its entry price.
- * (P=NIS: sold everything at R$ 4 and kept going up — the owner wants to catch part of those runs.)
+ * Owner rule (dez/2026), both rooms, profit in REAIS net of fees: at +R$ 10 it sells EVERYTHING at once and moves on.
+ * (floor = cap turns the two-step mode off; with floor < cap it would sell half at the floor and let the rest
+ * run to the cap with a 10% trailing — the "half at R$ 4, rest to R$ 10" variant, kept in the code.)
  */
-export const BRL_TARGET = { floorBrl: 4, capBrl: 10, firstSellFraction: 0.5, runnerTrail: 0.1, fallbackUsdBrl: 5.6, sellFeeUsd: 0.01 };
+export const BRL_TARGET = { floorBrl: 10, capBrl: 10, firstSellFraction: 0.5, runnerTrail: 0.1, fallbackUsdBrl: 5.6, sellFeeUsd: 0.01 };
 
 export type TargetDecision = { kind: "partial"; fraction: number; reason: string } | { kind: "exit"; reason: string } | null;
 
@@ -316,6 +315,7 @@ export type TargetDecision = { kind: "partial"; fraction: number; reason: string
 export function brlTargetDecision(o: { netNow: number; valueUsd: number; peakValueUsd: number; basisUsd: number; partials: number }, x: UsdTargets, t = BRL_TARGET): TargetDecision {
   const brl = (usd: number) => (usd * (t.capBrl / x.capUsd)).toFixed(2);
   if (o.netNow >= x.capUsd) return { kind: "exit", reason: `meta de R$ ${t.capBrl} atingida: +US$ ${o.netNow.toFixed(2)} líquido (≈ R$ ${brl(o.netNow)})` };
+  if (x.floorUsd >= x.capUsd) return null; // single target: no half sale, no runner
   if (o.partials === 0) {
     if (o.netNow >= x.floorUsd) return { kind: "partial", fraction: t.firstSellFraction, reason: `R$ ${t.floorBrl} atingidos (+US$ ${o.netNow.toFixed(2)}): vende metade e garante o lucro; a outra metade segue até R$ ${t.capBrl}` };
     return null;

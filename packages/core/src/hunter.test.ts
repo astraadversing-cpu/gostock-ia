@@ -153,25 +153,24 @@ test("exit: initial stop, trailing, partials", () => {
   assert.equal(evaluateExit(pos({ peakValueUsd: 12.1, partials: 0 }), 10.1, token(), now, FAR).action, "exit");
 });
 
-test("exit: R$ 4 sells half, the rest runs to R$ 10 with a 10% trailing", async () => {
+test("exit: fixed R$ 10 net target sells everything at once", async () => {
   const { brlTargetsUsd } = await import("./hunter.ts");
-  const t = brlTargetsUsd(5); // R$ 4 = US$ 0.80, R$ 10 = US$ 2.00
-  assert.deepEqual(t, { floorUsd: 0.8, capUsd: 2 });
-  // first time at +R$ 4 → sells half
-  const d = evaluateExit(pos({ entryCostUsd: 10 }), 10.82, token(), now, t) as { action: string; fraction: number; reason: string };
-  assert.equal(d.action, "partial");
-  assert.equal(d.fraction, 0.5);
-  assert.match(d.reason, /^R\$ 4 atingidos/);
-  assert.equal(evaluateExit(pos({ entryCostUsd: 10 }), 10.8, token(), now, t).action, "hold");
-  // runner (half left: basis 5, already +0.40 realized): total +R$ 10 → sells the rest
-  const runner = { entryCostUsd: 10, costBasisUsd: 5, partials: 1, realizedUsd: 0.4, peakValueUsd: 6.7 };
-  assert.match((evaluateExit(pos(runner), 6.62, token(), now, t) as { reason: string }).reason, /^meta de R\$ 10/);
-  // runner falls 10% from its top → sells the rest
-  assert.match((evaluateExit(pos({ ...runner, peakValueUsd: 6.4 }), 5.75, token(), now, t) as { reason: string }).reason, /^stop móvel/);
-  // runner holding between the two
-  assert.equal(evaluateExit(pos({ ...runner, peakValueUsd: 6.0 }), 5.9, token(), now, t).action, "hold");
-  // runner back to its entry price → sells the rest, keeping the first half's profit
-  assert.match((evaluateExit(pos({ ...runner, peakValueUsd: 5.3 }), 5.0, token(), now, t) as { reason: string }).reason, /^metade restante voltou/);
+  const t = brlTargetsUsd(5); // R$ 10 = US$ 2.00
+  assert.deepEqual(t, { floorUsd: 2, capUsd: 2 });
+  const d = evaluateExit(pos({ entryCostUsd: 10 }), 12.02, token(), now, t) as { action: string; reason: string };
+  assert.equal(d.action, "exit");
+  assert.match(d.reason, /^meta de R\$ 10 atingida/);
+  assert.equal(evaluateExit(pos({ entryCostUsd: 10, peakValueUsd: 11.9 }), 11.0, token(), now, t).action, "hold");
+});
+
+test("two-step variant (floor < cap): half at the floor, rest to the cap with a 10% trailing", async () => {
+  const { brlTargetDecision, BRL_TARGET } = await import("./hunter.ts");
+  const x = { floorUsd: 0.8, capUsd: 2 };
+  const t = { ...BRL_TARGET, floorBrl: 4, capBrl: 10 };
+  assert.equal(brlTargetDecision({ netNow: 0.82, valueUsd: 10.82, peakValueUsd: 10.82, basisUsd: 10, partials: 0 }, x, t)?.kind, "partial");
+  assert.equal(brlTargetDecision({ netNow: 2.01, valueUsd: 6.6, peakValueUsd: 6.7, basisUsd: 5, partials: 1 }, x, t)?.kind, "exit");
+  assert.match((brlTargetDecision({ netNow: 1.1, valueUsd: 5.75, peakValueUsd: 6.4, basisUsd: 5, partials: 1 }, x, t) as { reason: string }).reason, /^stop móvel/);
+  assert.equal(brlTargetDecision({ netNow: 1.3, valueUsd: 5.9, peakValueUsd: 6.0, basisUsd: 5, partials: 1 }, x, t), null);
 });
 
 test("exit: modo relâmpago for unlocked LP (+10% net or 20 min)", () => {
