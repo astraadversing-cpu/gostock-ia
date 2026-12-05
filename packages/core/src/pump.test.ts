@@ -93,6 +93,8 @@ test("plan: bigger balance makes US$ 3 likely; a small one is refused with the r
   const poor = planPumpEntry({ study: STUDY, group: "B", equityUsd: 30, freeUsd: 30, targetUsd: 2.73, roundTrip: 0.03 });
   assert.equal(poor.plan, null);
   assert.match(poor.reason!, /^chance de bater|^saldo pequeno/);
+  const tiny = planPumpEntry({ study: STUDY, group: "B", equityUsd: 7.88, freeUsd: 7.88, targetUsd: 2.64, roundTrip: 0.03 });
+  assert.match(tiny.reason!, /^saldo da sala \(US\$ 7\.88\) pequeno demais/);
   const small = planPumpEntry({ study: { ...STUDY, groups: [{ ...STUDY.groups[1]!, mints: 5 }] }, group: "B", equityUsd: 500, freeUsd: 500, targetUsd: 3, roundTrip: 0.03 });
   assert.match(small.reason!, /^estudo ainda pequeno/);
 });

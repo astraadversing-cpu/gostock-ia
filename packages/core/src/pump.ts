@@ -197,9 +197,11 @@ export function planPumpEntry(
   const g = o.study?.groups.find((s) => s.group === o.group);
   if (!g || g.n < r.minStudyN || g.mints < r.minStudyMints) return { plan: null, reason: `estudo ainda pequeno para o grupo ${o.group}` };
   let best: { lower: number; size: number } | null = null;
+  let tried = 0;
   for (const f of r.sizeFractions) {
     const size = Math.floor(Math.min(o.equityUsd * f, o.freeUsd, r.maxTradeUsd) * 100) / 100;
     if (size < r.minTradeUsd) continue;
+    tried++;
     const move = requiredMove(o.targetUsd, size, o.roundTrip, r);
     const chance = hitChance(o.study, o.group, move);
     if (!chance) continue;
@@ -209,6 +211,7 @@ export function planPumpEntry(
     if (chance.lower >= r.minProbLower && ev > 0) return { plan: { sizeUsd: size, move, chance, evUsd: Math.round(ev * 100) / 100 }, reason: null };
   }
   if (o.freeUsd < r.minTradeUsd) return { plan: null, reason: `saldo livre abaixo de US$ ${r.minTradeUsd}` };
+  if (!tried) return { plan: null, reason: `saldo da sala (US$ ${o.equityUsd.toFixed(2)}) pequeno demais para buscar US$ ${o.targetUsd.toFixed(2)} com boa chance; o estudo pede uns US$ 100` };
   if (!best) return { plan: null, reason: `saldo pequeno: US$ ${o.targetUsd.toFixed(2)} exigiria uma alta fora do estudo (acima de +50%)` };
   return { plan: null, reason: `chance de bater US$ ${o.targetUsd.toFixed(2)} só ${Math.round(best.lower * 100)}% com US$ ${best.size.toFixed(2)} (mínimo ${Math.round(r.minProbLower * 100)}%)` };
 }
