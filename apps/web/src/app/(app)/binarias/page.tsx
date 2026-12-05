@@ -1,9 +1,9 @@
-import { Banknote, Bot, ChartCandlestick, ExternalLink, History, KeyRound, SlidersHorizontal } from "lucide-react";
+import { ArrowRightLeft, Banknote, Bot, ChartCandlestick, ExternalLink, History, KeyRound, SlidersHorizontal } from "lucide-react";
 import type { WorkerInfo } from "@gostock/core";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { Empty, PageHeader, Panel, fmtDateTime, timeAgo } from "@/components/ui";
 import { createSupabaseServer } from "@/lib/supabase/server";
-import { CredentialsForm, PowerForm, SettingsForm, TransferForm, type SettingsView } from "./forms";
+import { CredentialsForm, DerivAddressForm, PowerForm, SendToDerivForm, SettingsForm, TransferForm, type SettingsView } from "./forms";
 import { BalanceHero } from "./balance-hero";
 
 export const dynamic = "force-dynamic";
@@ -42,12 +42,18 @@ type Trade = {
 export default async function BinaryPage() {
   const supabase = await createSupabaseServer();
   const now = Date.now();
-  const [{ data: st }, { data: trades }, { data: hb }, { data: cmds }] = await Promise.all([
+  const [{ data: st }, { data: trades }, { data: hb }, { data: cmds }, { data: derivWallet }, { data: ledger }, { data: minimum }, { data: sends }] = await Promise.all([
     supabase.from("binary_settings").select("*").maybeSingle(),
     supabase.from("binary_trades").select("id,direction,symbol,stake,payout,status,profit,confidence,reason,error,account_type,duration,duration_unit,opened_at").order("opened_at", { ascending: false }).limit(50),
     supabase.from("worker_heartbeats").select("info,last_seen").order("last_seen", { ascending: false }).limit(1).maybeSingle(),
     supabase.from("commands").select("id,status,payload,result,created_at").eq("type", "BINARY_TRANSFER").order("created_at", { ascending: false }).limit(3),
+    supabase.from("wallets").select("address,active_from").eq("kind", "deriv").is("revoked_at", null).order("created_at", { ascending: false }).limit(1).maybeSingle(),
+    supabase.from("ledger_entries").select("amount").eq("account", "available").eq("asset", "USDC"),
+    supabase.rpc("deriv_send_minimum"),
+    supabase.from("withdrawals").select("id,amount,status,error,requested_at,signature").eq("kind", "deriv").order("requested_at", { ascending: false }).limit(3),
   ]);
+  const freeUsdc = (ledger ?? []).reduce((a, r) => a + Number(r.amount), 0);
+  const derivReady = derivWallet ? Date.parse(derivWallet.active_from as string) <= now : false;
   const transfers = (cmds ?? []) as unknown as { id: string; status: string; payload: { amount: number; direction: string }; result: { message?: string } | null; created_at: string }[];
   const b = (hb?.info as WorkerInfo | undefined)?.binary;
   const usdBrl = (hb?.info as WorkerInfo | undefined)?.fx?.usd_brl ?? null;
@@ -222,6 +228,41 @@ export default async function BinaryPage() {
               )}
             </div>
           </Panel>
+
+          {hasCreds && (
+            <Panel title="Enviar do GoStock para a Deriv" icon={ArrowRightLeft}>
+              <div className="space-y-3 text-[13px]">
+                <p className="text-[12px] text-muted">
+                  Manda parte do USDC livre da carteira do GoStock para a sua Deriv pela rede Solana (chega em ~1 min). Lá ele cai na carteira USDC; depois use
+                  &quot;Carteira → Opções&quot; acima para o robô poder operar.
+                </p>
+                {derivWallet ? (
+                  <p className="text-[12px]">
+                    Destino: <span className="font-mono">{String(derivWallet.address).slice(0, 6)}…{String(derivWallet.address).slice(-4)}</span>{" "}
+                    {derivReady ? (
+                      <span className="text-[#1fd17a]">· liberado</span>
+                    ) : (
+                      <span className="text-[#f5c46b]">· libera {new Date(derivWallet.active_from as string).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</span>
+                    )}
+                  </p>
+                ) : null}
+                {derivWallet && (
+                  <SendToDerivForm minimum={minimum != null ? Number(minimum) : null} freeUsdc={freeUsdc} brl={usdBrl} ready={derivReady} />
+                )}
+                <DerivAddressForm current={(derivWallet?.address as string) ?? null} />
+                {(sends ?? []).length > 0 && (
+                  <ul className="space-y-1 text-[12px]">
+                    {(sends ?? []).map((w) => (
+                      <li key={w.id as string} className={w.status === "failed" ? "text-[#ff8a95]" : w.status === "finalized" ? "text-[#1fd17a]" : "text-muted"}>
+                        {timeAgo(w.requested_at as string, now)} · {Number(w.amount).toFixed(2)} USDC ·{" "}
+                        {w.status === "finalized" ? "enviado" : w.status === "failed" ? `falhou: ${w.error ?? ""}` : "enviando…"}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </Panel>
+          )}
 
           <Panel title={hasCreds ? "Ligar o robô" : "3 · Ligar o robô"} icon={Bot}>
             <PowerForm enabled={enabled} connected={connected} accountType={settings.account_type} />

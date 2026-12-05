@@ -321,11 +321,27 @@ export class BinaryTrader {
       const m = (e as Error).message;
       return { ok: false, message: /HTTP 403/.test(m) ? "o token não tem a permissão Payments: crie um token com Trade + Payments e troque em Gerenciar conexão" : m };
     }
-    const bal = (w: WalletRow) => Number(w.balances?.[currency]?.balance ?? 0);
+    const bal = (w: WalletRow, c = currency) => Number(w.balances?.[c]?.balance ?? 0);
     const holders = wallets.filter((w) => w.balances && currency in w.balances).sort((a, b) => (a.type === "main" ? -1 : 0) - (b.type === "main" ? -1 : 0) || bal(b) - bal(a));
-    const wallet = direction === "to_options" ? holders.find((w) => bal(w) >= amount) : holders[0];
+    let wallet = direction === "to_options" ? holders.find((w) => bal(w) >= amount) : holders[0];
+    // Money sent from GoStock lands in the Deriv USDC wallet: convert USDC → USD on the way into Options.
+    let cross: { wallet_currency: string; exchange_rate: string; rate_token: string } | null = null;
+    if (!wallet && direction === "to_options") {
+      const usdc = wallets.filter((w) => bal(w, "USDC") >= amount * 1.02).sort((a, b) => bal(b, "USDC") - bal(a, "USDC"))[0];
+      if (usdc && currency !== "USDC") {
+        try {
+          const q = (await this.rest(`/wallet/v1/exchange-rate?source_currency=USDC&destination_currency=${encodeURIComponent(currency)}`, creds)) as { exchange_rate?: string; rate_token?: string };
+          if (q?.exchange_rate && q.rate_token) {
+            wallet = usdc;
+            cross = { wallet_currency: "USDC", exchange_rate: q.exchange_rate, rate_token: q.rate_token };
+          }
+        } catch (e) {
+          return { ok: false, message: `cotação USDC→${currency} indisponível: ${(e as Error).message.slice(0, 120)}` };
+        }
+      }
+    }
     if (!wallet) {
-      const have = holders.length ? Math.max(...holders.map(bal)) : 0;
+      const have = holders.length ? Math.max(...holders.map((w) => bal(w))) : 0;
       return {
         ok: false,
         message: direction === "to_options" ? `saldo insuficiente na carteira Deriv em ${currency} (tem ${have.toFixed(2)})` : `nenhuma carteira Deriv em ${currency} para receber`,
@@ -345,6 +361,7 @@ export class BinaryTrader {
         platform_account_id: this.info.account_id,
         request_id: crypto.randomUUID(),
         description: "GoStock.IA",
+        ...(cross ?? {}),
       });
     } catch (e) {
       const m = (e as Error).message;

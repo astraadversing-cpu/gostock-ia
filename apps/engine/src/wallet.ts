@@ -365,7 +365,7 @@ export class WalletService {
       const { data: dest } = await this.db
         .from("wallets")
         .select("address")
-        .eq("kind", "withdrawal")
+        .eq("kind", w.kind === "deriv" ? "deriv" : "withdrawal")
         .eq("address", w.destination)
         .is("revoked_at", null)
         .lte("active_from", new Date().toISOString())
@@ -433,7 +433,15 @@ export class WalletService {
       "saque finalizado",
     );
     await this.db.from("withdrawals").update({ status: "finalized", fee: feeSol, completed_at: new Date().toISOString() }).eq("id", w.id);
-    await this.alert("success", "WITHDRAWAL_SENT", "SAQUE CONCLUÍDO", `${amount} ${asset} enviado para ${String(w.destination).slice(0, 6)}…${String(w.destination).slice(-4)} e finalizado na rede.`, {
+    const toDeriv = w.kind === "deriv";
+    await this.alert(
+      "success",
+      "WITHDRAWAL_SENT",
+      toDeriv ? "ENVIADO PARA A DERIV" : "SAQUE CONCLUÍDO",
+      toDeriv
+        ? `${amount} ${asset} enviado para a Deriv (rede Solana). Cai na sua carteira USDC da Deriv em ~1 min; depois é só mandar para Opções na sala Binárias.`
+        : `${amount} ${asset} enviado para ${String(w.destination).slice(0, 6)}…${String(w.destination).slice(-4)} e finalizado na rede.`,
+      {
       asset,
       amount,
       signature: w.signature,

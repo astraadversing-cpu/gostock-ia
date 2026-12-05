@@ -2,7 +2,7 @@
 
 import { useActionState, useState, useTransition } from "react";
 import { Power, Unplug } from "lucide-react";
-import { removeDerivCredentials, requestDerivTransfer, saveBinarySettings, saveDerivCredentials, setBinaryEnabled, type ActionState } from "./actions";
+import { removeDerivCredentials, requestDerivTransfer, saveBinarySettings, saveDerivCredentials, sendToDeriv, setBinaryEnabled, setDerivAddress, type ActionState } from "./actions";
 
 function Msg({ s }: { s: ActionState }) {
   if (!s.message) return null;
@@ -233,6 +233,65 @@ export function TransferForm({ walletUsd, optionsUsd }: { walletUsd: number | nu
       <CodeField />
       <button className="btn-primary w-full" disabled={pending}>
         {pending ? "Enviando…" : dir === "to_options" ? "Transferir para Opções" : "Devolver para a carteira"}
+      </button>
+      <Msg s={state} />
+    </form>
+  );
+}
+
+export function DerivAddressForm({ current }: { current: string | null }) {
+  const [state, action, pending] = useActionState(setDerivAddress, {});
+  const [open, setOpen] = useState(!current);
+  if (!open) {
+    return (
+      <button type="button" className="text-[12px] text-muted underline" onClick={() => setOpen(true)}>
+        Trocar endereço da Deriv
+      </button>
+    );
+  }
+  return (
+    <form action={action} className="space-y-3">
+      <label className="field">
+        <span>Endereço de depósito da Deriv para USDC na rede Solana</span>
+        <input name="address" placeholder="Deriv → Deposit → Crypto → USDC → Solana → Copy" required autoComplete="off" spellCheck={false} />
+      </label>
+      <CodeField />
+      <button className="btn-ghost !border-line w-full" disabled={pending}>
+        {pending ? "Salvando…" : "Salvar endereço da Deriv"}
+      </button>
+      <p className="text-[11px] text-muted">
+        Use o endereço da tela <b>USDC → Solana</b> (não o de SOL). Por segurança, um endereço novo só recebe envios 24 h depois de cadastrado.
+      </p>
+      <Msg s={state} />
+    </form>
+  );
+}
+
+export function SendToDerivForm({ minimum, freeUsdc, brl, ready }: { minimum: number | null; freeUsdc: number; brl: number | null; ready: boolean }) {
+  const [state, action, pending] = useActionState(sendToDeriv, {});
+  const [amount, setAmount] = useState("");
+  const v = Number(amount.replace(",", "."));
+  const low = minimum != null && v > 0 && v < minimum;
+  return (
+    <form action={action} className="space-y-3">
+      <label className="field">
+        <span>
+          USDC a enviar (livre no GoStock: {freeUsdc.toFixed(2)}
+          {minimum != null ? ` · mínimo ${minimum.toFixed(2)} = R$ 65` : ""})
+        </span>
+        <div className="flex gap-2">
+          <input name="amount" inputMode="decimal" placeholder={minimum != null ? minimum.toFixed(2).replace(".", ",") : "12,00"} value={amount} onChange={(e) => setAmount(e.target.value)} required />
+          {minimum != null && (
+            <button type="button" className="btn-ghost !border-line !h-11 px-3 text-[12px] shrink-0" onClick={() => setAmount(minimum.toFixed(2).replace(".", ","))}>
+              Mínimo
+            </button>
+          )}
+        </div>
+      </label>
+      {v > 0 && brl != null && <p className={`text-[12px] ${low ? "text-[#f5c46b]" : "text-muted"}`}>≈ R$ {(v * brl).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{low ? " · abaixo do mínimo de R$ 65" : ""}</p>}
+      <CodeField />
+      <button className="btn-primary w-full" disabled={pending || !ready || low}>
+        {pending ? "Enviando…" : "Enviar para a Deriv"}
       </button>
       <Msg s={state} />
     </form>

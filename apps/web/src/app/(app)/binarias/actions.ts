@@ -89,3 +89,31 @@ export async function requestDerivTransfer(_p: ActionState, form: FormData): Pro
   revalidatePath("/binarias");
   return { ok: true, message: "Pedido enviado. Em alguns segundos o resultado aparece abaixo e o saldo atualiza." };
 }
+
+/** Registers the Deriv USDC (Solana) deposit address. Same rule as the withdrawal wallet: usable 24 h later. */
+export async function setDerivAddress(_p: ActionState, form: FormData): Promise<ActionState> {
+  const { error, supabase } = await gate();
+  if (error) return { ok: false, message: error };
+  const totp = await verifyFreshTotp(supabase, String(form.get("code") ?? ""));
+  if (totp) return { ok: false, message: totp };
+  const { data, error: e } = await supabase.rpc("set_deriv_deposit_address", { p_address: String(form.get("address") ?? "") });
+  if (e) return { ok: false, message: rpcMessage(e.message) };
+  revalidatePath("/binarias");
+  const at = new Date((data as { active_from: string }).active_from).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" });
+  return { ok: true, message: `Endereço da Deriv salvo. Por segurança, envios para ele liberam em ${at}.` };
+}
+
+/** Sends USDC from the GoStock wallet to the Deriv address (rede Solana). Fresh 2FA code required. */
+export async function sendToDeriv(_p: ActionState, form: FormData): Promise<ActionState> {
+  const { error, supabase } = await gate();
+  if (error) return { ok: false, message: error };
+  const amount = num(form.get("amount"));
+  if (!Number.isFinite(amount) || amount <= 0) return { ok: false, message: "Digite um valor." };
+  const totp = await verifyFreshTotp(supabase, String(form.get("code") ?? ""));
+  if (totp) return { ok: false, message: totp };
+  const { error: e } = await supabase.rpc("request_deriv_deposit", { p_amount: Math.round(amount * 100) / 100 });
+  if (e) return { ok: false, message: rpcMessage(e.message) };
+  revalidatePath("/binarias");
+  revalidatePath("/carteira");
+  return { ok: true, message: "Envio solicitado. O motor assina na rede Solana; cai na Deriv em ~1 minuto." };
+}
