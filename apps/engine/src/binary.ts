@@ -18,7 +18,7 @@ const DECISION_EVERY_MS = 180_000;
 /** Pause after a contract settles before looking for the next entry. */
 const COOLDOWN_MS = 60_000;
 
-type WalletRow = { wallet_id: string; type: string; balances?: Record<string, { balance?: string }> };
+type WalletRow = { wallet_id: string; type: string; balances?: Record<string, { balance?: string }>; total_usd?: number | null };
 
 /**
  * The wallets list as documented is an array; accept the other shapes the API may use too
@@ -33,7 +33,15 @@ export function walletList(raw: unknown, onUnknown?: (keys: string[]) => void): 
     if (Array.isArray(balances)) {
       balances = Object.fromEntries((balances as { currency?: string; balance?: unknown }[]).filter((b) => b.currency).map((b) => [b.currency!, { balance: String(b.balance ?? 0) }]));
     }
-    return { wallet_id: String(w.wallet_id ?? w.id ?? id ?? ""), type: String(w.type ?? w.wallet_type ?? "main"), balances };
+    // Balances may also come as plain strings: { USD: "0.02" }.
+    if (balances && !Array.isArray(balances)) {
+      balances = Object.fromEntries(
+        Object.entries(balances as Record<string, unknown>).map(([c, b]) => [c, typeof b === "object" && b ? (b as { balance?: string }) : { balance: String(b) }]),
+      );
+    }
+    const tb = w.total_balance as { approximate_total_balance?: string } | undefined;
+    const total = tb?.approximate_total_balance != null ? Number(tb.approximate_total_balance) : null;
+    return { wallet_id: String(w.wallet_id ?? w.id ?? id ?? ""), type: String(w.type ?? w.wallet_type ?? "main"), balances, total_usd: Number.isFinite(total) ? total : null };
   };
   if (Array.isArray(raw)) return raw.map((w) => norm(w as Record<string, unknown>));
   if (raw && typeof raw === "object") {
@@ -292,7 +300,7 @@ export class BinaryTrader {
    * to the account that actually holds the money (e.g. the owner funded another Options account of the same type).
    */
   private async refreshBalanceRest(type: "real" | "demo") {
-    if (!this.creds || Date.now() - this.lastRestBalanceAt < 60_000) return;
+    if (!this.creds || Date.now() - this.lastRestBalanceAt < 20_000) return;
     this.lastRestBalanceAt = Date.now();
     try {
       const accounts = (await this.rest("/trading/v1/options/accounts", this.creds)) as AccountRow[];
@@ -318,7 +326,8 @@ export class BinaryTrader {
     if (!this.creds) return;
     try {
       let unknownKeys: string[] | null = null;
-      const list = walletList(await this.rest("/wallet/v1/wallets", this.creds), (keys) => {
+      const raw = await this.rest("/wallet/v1/wallets?conversion_currency=USD", this.creds);
+      const list = walletList(raw, (keys) => {
         unknownKeys = keys;
         this.log("warn", "deriv: formato de carteiras desconhecido", { keys });
       });
@@ -331,12 +340,36 @@ export class BinaryTrader {
         id: w.wallet_id,
         type: w.type,
         balances: Object.fromEntries(Object.entries(w.balances ?? {}).map(([cur, b]) => [cur, Number(b?.balance ?? 0)])),
+        total_usd: w.total_usd ?? null,
       }));
       this.info.wallets_error = null;
+      // Diagnostics: the raw shape (ids and balances only) while the format is being confirmed.
+      this.info.wallets_raw = JSON.stringify(raw).slice(0, 600);
+      await this.refreshLegacy();
     } catch (e) {
       const m = (e as Error).message;
       this.info.wallets = null;
       this.info.wallets_error = /HTTP 403/.test(m) ? "sem_permissao" : m.slice(0, 160);
+    }
+  }
+
+  /** Options accounts from before Deriv's new platform (e.g. CR…): shown so the total matches the Deriv app. */
+  private async refreshLegacy() {
+    if (!this.creds) return;
+    try {
+      const raw = (await this.rest("/trading/v1/options/legacy/accounts", this.creds)) as { loginids?: Record<string, Record<string, unknown>[]> } | null;
+      this.info.legacy_raw = JSON.stringify(raw).slice(0, 600);
+      const out: { id: string; currency: string; balance: number }[] = [];
+      for (const [loginid, list] of Object.entries(raw?.loginids ?? {})) {
+        for (const a of Array.isArray(list) ? list : [list]) {
+          const bal = Number((a as Record<string, unknown>)?.balance ?? NaN);
+          if (Number.isFinite(bal)) out.push({ id: String((a as Record<string, unknown>).loginid ?? loginid), currency: String((a as Record<string, unknown>).currency ?? "USD"), balance: bal });
+        }
+      }
+      this.info.legacy = out;
+    } catch (e) {
+      this.info.legacy = null;
+      this.info.legacy_raw = `erro: ${(e as Error).message.slice(0, 160)}`;
     }
   }
 

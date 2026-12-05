@@ -125,7 +125,12 @@ export interface BinaryInfo {
   /** Options accounts Deriv returned for this token (ids and balances only), to show which one the robot uses. */
   accounts?: { id: string; type: string; status: string; currency: string; balance: number }[];
   /** Deriv wallets (where deposits land) and their balances per currency. Null when the token lacks the Payments scope. */
-  wallets?: { id: string; type: string; balances: Record<string, number> }[] | null;
+  wallets?: { id: string; type: string; balances: Record<string, number>; total_usd?: number | null }[] | null;
+  /** Older Options accounts (e.g. CR…) that the new API lists separately. */
+  legacy?: { id: string; currency: string; balance: number }[] | null;
+  /** Raw (truncated) API answers, ids and balances only, for diagnosing formats. */
+  wallets_raw?: string | null;
+  legacy_raw?: string | null;
   /** "sem_permissao" when the token has no Payments scope. */
   wallets_error?: string | null;
 }
