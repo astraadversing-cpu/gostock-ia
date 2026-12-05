@@ -109,13 +109,27 @@ export class SmartMoney {
     if (!force && last && Date.now() - last < LEADERS_REFRESH_MS) return;
     const q = (days: number, minTrades: number, minDays: number, extra = "") =>
       `${TRACKER}/v2/pnl/leaderboard/top?days=${days}&sort=realized&direction=desc&limit=100&excludeArbitrage=true&minTrades=${minTrades}&minDays=${minDays}&minInvested=100${extra}`;
+    // Paginated: top 200 of 90 days, and the top 500 of the last 30 days to tell who is still profitable
+    // (≈ 7 requests per refresh, ≈ 210 per month on the 2,500 free plan).
+    const pages = async (url: string, n: number) => {
+      const out: unknown[] = [];
+      let cursor: string | null = null;
+      for (let i = 0; i < n; i++) {
+        const body = (await this.tracker!.getJson(cursor ? `${url}&cursor=${encodeURIComponent(cursor)}` : url, 1)) as {
+          traders?: unknown[];
+          pagination?: { hasMore?: boolean; nextCursor?: string | null };
+        };
+        if (Array.isArray(body?.traders)) out.push(...body.traders);
+        cursor = body?.pagination?.hasMore ? (body.pagination.nextCursor ?? null) : null;
+        if (!cursor) break;
+      }
+      return out;
+    };
     let top90: unknown[];
     let top30: unknown[];
     try {
-      const a = (await this.tracker.getJson(q(90, 40, 20, "&maxSingleTokenPct=35&minWinRate=40"), 1)) as { traders?: unknown[] };
-      const b = (await this.tracker.getJson(q(30, 15, 7), 1)) as { traders?: unknown[] };
-      top90 = Array.isArray(a?.traders) ? a.traders : [];
-      top30 = Array.isArray(b?.traders) ? b.traders : [];
+      top90 = await pages(q(90, 40, 20, "&maxSingleTokenPct=35&minWinRate=40"), 2);
+      top30 = await pages(q(30, 15, 7), 5);
     } catch (e) {
       this.stats.leadersError = (e as Error).message.slice(0, 200);
       this.log("warn", "falha ao buscar ranking de traders", { error: this.stats.leadersError });
