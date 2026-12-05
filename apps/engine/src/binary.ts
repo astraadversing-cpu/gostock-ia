@@ -7,6 +7,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { BinaryInfo } from "@gostock/core";
 import type { Analyst } from "./ai.ts";
 import { dayStats, entryBlock, features, payoutPct, saoPauloDayStart, type BinarySettings, type Candle } from "./binary-core.ts";
+import { armId, armStatus, candidates, deskLines, STRATEGIES, type ArmStats, type Line, type Mode } from "./binary-strategies.ts";
 
 type Log = (level: "info" | "warn" | "error", msg: string, extra?: Record<string, unknown>) => void;
 type Msg = Record<string, unknown> & { msg_type?: string; req_id?: number; error?: { code?: string; message?: string } };
@@ -142,6 +143,7 @@ export class BinaryTrader {
     if (this.info.state !== "conectado") return;
     await this.refreshBalanceRest(s.account_type);
     await this.recoverOpen(s.user_id);
+    await this.refreshDesk(s).catch(() => {});
     if (s.enabled) await this.maybeTrade(s);
     else this.info.paused = null;
   }
@@ -634,25 +636,45 @@ export class BinaryTrader {
   }
 
   private async decideAndBuy(s: SettingsRow) {
-    const hist = await this.send({ ticks_history: s.symbol, end: "latest", count: 60, style: "candles", granularity: 60 });
-    const candles = ((hist.candles as Record<string, unknown>[]) ?? []).map(
-      (c): Candle => ({ epoch: Number(c.epoch), open: Number(c.open), high: Number(c.high), low: Number(c.low), close: Number(c.close) }),
-    );
+    const candles = await this.candles(s.symbol, 60);
     if (candles.length < 30) throw new Error("histórico de velas insuficiente");
-    const f = features(candles);
-    const call = await this.analyst.binaryCall({
+    // Pro-trader flow: every strategy reads the chart (a favor and contra the pattern); results decide which ones live.
+    const breakEven = 1 / (1 + s.min_payout_pct / 100);
+    const stats = await this.armStats(s.user_id);
+    const list = candidates(candles, stats, breakEven).slice(0, 6);
+    if (!list.length) {
+      this.decision("nenhuma estratégia viva deu sinal agora: fico de fora");
+      this.think("Mercado sem setup das estratégias que estão funcionando. Espero o próximo.", null);
+      return;
+    }
+    const pickReq = await this.analyst.binaryPick({
       ativo: s.symbol,
       duracao: `${s.duration} ${s.duration_unit === "m" ? "minuto(s)" : "tick(s)"}`,
-      indicadores_velas_1min: f,
+      ponto_de_equilibrio_acerto: `${(breakEven * 100).toFixed(0)}%`,
+      indicadores_velas_1min: features(candles),
+      setups: list.map((c, i) => ({
+        i,
+        estrategia: c.strategy.name,
+        ideia: c.strategy.idea,
+        modo: c.mode === "favor" ? "a favor do padrão" : "contra o padrão",
+        direcao: c.dir === "CALL" ? "SOBE" : "DESCE",
+        leitura: c.signal.note,
+        forca: Number(c.signal.strength.toFixed(2)),
+        placar: c.stats ? `${c.stats.wins}/${c.stats.n} acertos, ${c.stats.profit >= 0 ? "+" : ""}${c.stats.profit.toFixed(2)}` : "sem operações",
+        status: c.status,
+      })),
     });
-    if (!call) {
+    if (!pickReq) {
       this.decision("IA não respondeu; sem entrada");
       return;
     }
-    if (call.direction === "NONE" || call.confidence < s.min_confidence) {
-      this.decision(`sem entrada (${call.direction === "NONE" ? "sem sinal" : `confiança ${call.confidence}% < ${s.min_confidence}%`}): ${call.reason}`);
+    const chosen = pickReq.pick >= 0 ? list[pickReq.pick] : undefined;
+    if (!chosen || pickReq.confidence < s.min_confidence) {
+      this.decision(`fico de fora (${!chosen ? "nenhum setup convenceu" : `confiança ${pickReq.confidence}% < ${s.min_confidence}%`}): ${pickReq.comment}`);
+      this.think(pickReq.comment, chosen ?? null);
       return;
     }
+    const call = { direction: chosen.dir, confidence: pickReq.confidence, reason: `${chosen.strategy.name} (${chosen.mode === "favor" ? "a favor" : "contra"}): ${pickReq.comment}` };
     const prop = await this.send({
       proposal: 1,
       amount: s.stake,
@@ -685,6 +707,9 @@ export class BinaryTrader {
         duration_unit: s.duration_unit,
         confidence: call.confidence,
         reason: call.reason,
+        strategy: chosen.strategy.id,
+        mode: chosen.mode,
+        meta: { lines: chosen.signal.lines, note: chosen.signal.note, status: chosen.status },
       })
       .select("id")
       .single();
@@ -701,6 +726,19 @@ export class BinaryTrader {
     await this.db.from("binary_trades").update({ contract_id: bought.contract_id, stake: bought.buy_price ?? s.stake, payout: bought.payout ?? p.payout }).eq("id", row.id);
     this.watching.set(bought.contract_id, row.id);
     this.info.open = 1;
+    this.think(pickReq.comment, chosen);
+    const now = Math.floor(Date.now() / 1000);
+    if (this.info.desk) {
+      this.info.desk.entry = {
+        dir: chosen.dir,
+        epoch: now,
+        expiry: now + (s.duration_unit === "m" ? s.duration * 60 : s.duration * 2),
+        spot: candles[candles.length - 1]!.close,
+        strategy: chosen.strategy.name,
+        mode: chosen.mode,
+      };
+      this.info.desk.lines = chosen.signal.lines;
+    }
     this.decision(`${call.direction === "CALL" ? "SOBE" : "DESCE"} com ${call.confidence}% de confiança: ${call.reason}`);
     await this.alert(
       s.user_id,
@@ -740,6 +778,11 @@ export class BinaryTrader {
       .select("user_id,symbol,direction")
       .maybeSingle();
     this.lastSettledAt = Date.now();
+    if (this.info.desk) {
+      this.info.desk.last_result = { won: profit > 0, profit, at: new Date().toISOString() };
+      this.info.desk.entry = null;
+    }
+    this.boardAt = 0; // refresh the scoreboard with this result
     this.info.open = Math.max(0, this.info.open - 1);
     if (!updated) return; // already settled (duplicate stream message)
     const won = profit > 0;
@@ -752,6 +795,82 @@ export class BinaryTrader {
       { contract_id: cid, realized_usd: profit },
     );
     this.log("info", "binárias: contrato encerrado", { contract: cid, status, profit });
+  }
+
+  // ---------- trader desk ----------
+
+  private boardAt = 0;
+  private deskAt = 0;
+
+  private async candles(symbol: string, count: number): Promise<Candle[]> {
+    const hist = await this.send({ ticks_history: symbol, end: "latest", count, style: "candles", granularity: 60 });
+    return ((hist.candles as Record<string, unknown>[]) ?? []).map(
+      (c): Candle => ({ epoch: Number(c.epoch), open: Number(c.open), high: Number(c.high), low: Number(c.low), close: Number(c.close) }),
+    );
+  }
+
+  /** Recent results per strategy × mode (last 30 settled trades of each arm). */
+  private async armStats(userId: string): Promise<Map<string, ArmStats>> {
+    const { data } = await this.db
+      .from("binary_trades")
+      .select("strategy,mode,profit,status")
+      .eq("user_id", userId)
+      .in("status", ["won", "lost"])
+      .not("strategy", "is", null)
+      .order("opened_at", { ascending: false })
+      .limit(400);
+    const m = new Map<string, ArmStats>();
+    for (const r of data ?? []) {
+      const arm = armId(String(r.strategy), r.mode === "contra" ? "contra" : "favor");
+      const cur = m.get(arm) ?? { arm, n: 0, wins: 0, profit: 0 };
+      if (cur.n >= 30) continue;
+      cur.n++;
+      if (Number(r.profit) > 0) cur.wins++;
+      cur.profit += Number(r.profit ?? 0);
+      m.set(arm, cur);
+    }
+    return m;
+  }
+
+  /** Every ~15 s: fresh candles and the lines the analyst is watching, for the live desk in the app. */
+  private async refreshDesk(s: SettingsRow) {
+    if (Date.now() - this.deskAt < 14_000) return;
+    this.deskAt = Date.now();
+    const c = await this.candles(s.symbol, 45);
+    if (!c.length) return;
+    const prev = this.info.desk;
+    const open = prev?.entry && prev.entry.expiry * 1000 > Date.now() - 5_000 ? prev.entry : null;
+    this.info.desk = {
+      symbol: s.symbol,
+      candles: c.map((x) => [x.epoch, x.open, x.high, x.low, x.close]),
+      // While a contract runs, keep the lines of the setup that triggered it on the chart.
+      lines: open && prev ? prev.lines : deskLines(c),
+      thought: prev?.thought ?? null,
+      strategy: prev?.strategy ?? null,
+      mode: prev?.mode ?? null,
+      at: new Date().toISOString(),
+      entry: open,
+      last_result: prev?.last_result ?? null,
+    };
+    if (Date.now() - this.boardAt > 60_000) {
+      this.boardAt = Date.now();
+      const stats = await this.armStats(s.user_id);
+      const be = 1 / (1 + s.min_payout_pct / 100);
+      this.info.board = STRATEGIES.flatMap((st) =>
+        (["favor", "contra"] as Mode[]).map((mode) => {
+          const x = stats.get(armId(st.id, mode));
+          return { arm: armId(st.id, mode), name: st.name, mode, n: x?.n ?? 0, wins: x?.wins ?? 0, profit: Number((x?.profit ?? 0).toFixed(2)), status: armStatus(x, be) };
+        }),
+      );
+    }
+  }
+
+  private think(text: string, chosen: { strategy: { name: string }; mode: Mode; signal: { lines: Line[] } } | null) {
+    if (!this.info.desk) return;
+    this.info.desk.thought = text.slice(0, 300);
+    this.info.desk.strategy = chosen?.strategy.name ?? null;
+    this.info.desk.mode = chosen?.mode ?? null;
+    if (chosen) this.info.desk.lines = chosen.signal.lines;
   }
 
   private decision(text: string) {

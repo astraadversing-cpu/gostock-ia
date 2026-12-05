@@ -186,6 +186,36 @@ export class Analyst {
     }
   }
 
+  /**
+   * Opções binárias, head-trader mode: picks one of the strategy setups firing now (or none), like a professional
+   * trader who knows the market is a random algorithm and plays probabilities, results and discipline.
+   */
+  async binaryPick(input: Record<string, unknown>): Promise<{ pick: number; confidence: number; comment: string } | null> {
+    try {
+      const text = await this.chat(
+        "Você é o trader-chefe de opções binárias da GoStock.IA, operando contratos Sobe/Desce em índices sintéticos da Deriv. " +
+          "Você sabe que o índice é gerado por algoritmo; joga com probabilidade, disciplina e resultado, como um trader profissional. " +
+          "Recebe as estratégias que deram sinal agora, cada uma em modo 'favor' (segue o padrão) ou 'contra' (aposta contra o padrão, contra o algoritmo), " +
+          "com o placar recente de cada uma (acertos/operações, lucro, status testando/mantida/observando) e o ponto de equilíbrio de acerto. " +
+          "Escolha a melhor (índice da lista) ou -1 para não entrar. Prefira estratégias mantidas; dê chance às em teste quando o sinal for limpo; " +
+          "não entre só por entrar. confidence de 0 a 100. comment: 1 a 2 frases em português, falando como trader na mesa (o que viu, por que entra ou fica de fora).",
+        JSON.stringify(input),
+        {
+          type: "object",
+          additionalProperties: false,
+          required: ["pick", "confidence", "comment"],
+          properties: { pick: { type: "integer" }, confidence: { type: "number" }, comment: { type: "string" } },
+        },
+        25_000,
+      );
+      if (!text) return null;
+      const r = JSON.parse(text) as { pick: number; confidence: number; comment: string };
+      return { pick: Math.trunc(Number(r.pick)), confidence: Math.max(0, Math.min(100, Math.round(Number(r.confidence) || 0))), comment: String(r.comment ?? "").slice(0, 300) };
+    } catch {
+      return null;
+    }
+  }
+
   /** Short plain-language explanation of a closed trade, losses included. */
   async explainExit(input: Record<string, unknown>): Promise<string | null> {
     try {

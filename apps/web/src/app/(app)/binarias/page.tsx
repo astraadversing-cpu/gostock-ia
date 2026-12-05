@@ -5,6 +5,7 @@ import { Empty, PageHeader, Panel, fmtDateTime, timeAgo } from "@/components/ui"
 import { createSupabaseServer } from "@/lib/supabase/server";
 import { CredentialsForm, DerivAddressForm, PowerForm, SendToDerivForm, SettingsForm, TransferForm, type SettingsView } from "./forms";
 import { LiveBalanceHero } from "./live-hero";
+import { TraderDesk } from "./trader-desk";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Opções Binárias · GoStock.IA" };
@@ -117,6 +118,7 @@ export default async function BinaryPage() {
           </details>
         </LiveBalanceHero>
       )}
+      {hasCreds && <TraderDesk />}
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 mb-4">
         <Stat label="Robô" value={enabled ? "Ligado" : "Desligado"} valueClass={enabled ? "text-[#1fd17a]" : "text-muted"} hint={enabled ? (b?.paused ?? "procurando entrada") : "não abre operações"} />

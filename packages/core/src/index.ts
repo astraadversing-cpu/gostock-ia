@@ -146,6 +146,20 @@ export interface BinaryInfo {
   /** Raw (truncated) API answers, ids and balances only, for diagnosing formats. */
   wallets_raw?: string | null;
   legacy_raw?: string | null;
+  /** Trader desk: live chart, the analyst's lines, active setup and thought. */
+  desk?: {
+    symbol: string;
+    candles: [number, number, number, number, number][]; // epoch, open, high, low, close
+    lines: { kind: string; from: [number, number]; to: [number, number]; label: string }[];
+    thought: string | null;
+    strategy: string | null;
+    mode: "favor" | "contra" | null;
+    at: string;
+    entry: { dir: "CALL" | "PUT"; epoch: number; expiry: number; spot: number; strategy: string; mode: "favor" | "contra" } | null;
+    last_result: { won: boolean; profit: number; at: string } | null;
+  } | null;
+  /** Scoreboard of every strategy × mode on its recent results. */
+  board?: { arm: string; name: string; mode: "favor" | "contra"; n: number; wins: number; profit: number; status: string }[];
   /** Diagnostic: what the classic Deriv WebSocket API sees for this token (ids and balances only). */
   legacy_probe?: string | null;
   /** "sem_permissao" when the token has no Payments scope. */
