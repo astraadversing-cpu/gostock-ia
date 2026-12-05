@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { walletList } from "./binary.ts";
+import { latestBalance, walletList } from "./binary.ts";
 import { dayStats, ema, entryBlock, features, payoutPct, rsi, saoPauloDayStart, type BinarySettings, type Candle } from "./binary-core.ts";
 
 const S: BinarySettings = {
@@ -74,4 +74,15 @@ test("Deriv wallet list in its possible shapes", () => {
   let seen: string[] = [];
   assert.deepEqual(walletList({ foo: 1 }, (k) => (seen = k)), []);
   assert.deepEqual(seen, ["foo"]);
+});
+
+test("legacy balance = balance_after of the newest statement entry", () => {
+  const tx = [
+    { transaction_id: 1, transaction_time: 100, balance_after: "5.00" },
+    { transaction_id: 3, transaction_time: 300, balance_after: "0.96" },
+    { transaction_id: 2, transaction_time: 200, balance_after: "2.10" },
+  ];
+  assert.equal(latestBalance(tx), 0.96);
+  assert.equal(latestBalance({ statement: { transactions: tx } }), 0.96);
+  assert.equal(latestBalance({ transactions: [] }), null);
 });

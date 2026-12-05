@@ -18,6 +18,20 @@ const DECISION_EVERY_MS = 180_000;
 /** Pause after a contract settles before looking for the next entry. */
 const COOLDOWN_MS = 60_000;
 
+/** Latest balance_after from a legacy statement (any envelope: array, { transactions }, { statement: { transactions } }…). */
+export function latestBalance(raw: unknown): number | null {
+  const find = (v: unknown, depth = 0): Record<string, unknown>[] | null => {
+    if (Array.isArray(v)) return v.length && typeof v[0] === "object" ? (v as Record<string, unknown>[]) : null;
+    if (v && typeof v === "object" && depth < 3) for (const x of Object.values(v)) { const r = find(x, depth + 1); if (r) return r; }
+    return null;
+  };
+  const txs = (find(raw) ?? []).filter((t) => t.balance_after != null && Number.isFinite(Number(t.balance_after)));
+  if (!txs.length) return null;
+  const time = (t: Record<string, unknown>) => Number(t.transaction_time ?? 0);
+  txs.sort((a, b) => time(b) - time(a) || Number(b.transaction_id ?? 0) - Number(a.transaction_id ?? 0));
+  return Number(txs[0].balance_after);
+}
+
 type WalletRow = { wallet_id: string; type: string; balances?: Record<string, { balance?: string }>; total_usd?: number | null };
 
 /**
@@ -373,10 +387,14 @@ export class BinaryTrader {
       this.info.legacy_raw = String(JSON.stringify(raw) ?? "vazio").slice(0, 600);
       const out: { id: string; currency: string; balance: number }[] = [];
       for (const [loginid, list] of Object.entries(raw?.loginids ?? {})) {
-        for (const a of Array.isArray(list) ? list : [list]) {
-          const bal = Number((a as Record<string, unknown>)?.balance ?? NaN);
-          if (Number.isFinite(bal)) out.push({ id: String((a as Record<string, unknown>).loginid ?? loginid), currency: String((a as Record<string, unknown>).currency ?? "USD"), balance: bal });
+        const acc = ((Array.isArray(list) ? list : [list])[0] ?? {}) as Record<string, unknown>;
+        let bal = Number(acc.balance ?? NaN);
+        if (!Number.isFinite(bal)) {
+          // The legacy list has no balance: the latest statement entry's balance_after is the current balance.
+          const st = await this.rest(`/trading/v1/options/legacy/statement?loginid=${encodeURIComponent(loginid)}&limit=50`, this.creds);
+          bal = latestBalance(st) ?? NaN;
         }
+        if (Number.isFinite(bal)) out.push({ id: loginid, currency: String(acc.currency ?? "USD"), balance: bal });
       }
       this.info.legacy = out;
     } catch (e) {
