@@ -300,12 +300,31 @@ export const COPY_MAX_HOLD_H = 6;
 export const COPY_TRAIL = 0.3;
 
 /**
- * Owner rule (dez/2026), both rooms: fixed profit target in REAIS per trade, net of fees.
- * At +R$ 4 it sells everything automatically and looks for the next token.
- * (floor = cap: the R$ 5 guarantee / R$ 10 cap variant is kept in the code but both are R$ 4 now.)
- * Replaced the +60% target (and, before it, the fixed US$ 2).
+ * Owner rule (dez/2026), both rooms, profit in REAIS net of fees:
+ * at +R$ 4 it sells HALF (that profit is locked in); the other half keeps running and is sold at +R$ 10 in total,
+ * or when it falls 10% from its top, or if it comes back to its entry price.
+ * (P=NIS: sold everything at R$ 4 and kept going up — the owner wants to catch part of those runs.)
  */
-export const BRL_TARGET = { floorBrl: 4, capBrl: 4, fallbackUsdBrl: 5.6, sellFeeUsd: 0.01 };
+export const BRL_TARGET = { floorBrl: 4, capBrl: 10, firstSellFraction: 0.5, runnerTrail: 0.1, fallbackUsdBrl: 5.6, sellFeeUsd: 0.01 };
+
+export type TargetDecision = { kind: "partial"; fraction: number; reason: string } | { kind: "exit"; reason: string } | null;
+
+/**
+ * R$ 4 / R$ 10 rule. `netNow` = total net result of the trade so far (already sold part + what is left, fees out);
+ * `valueUsd`/`peakValueUsd`/`basisUsd` refer to what is still held; `partials` = sells already done.
+ */
+export function brlTargetDecision(o: { netNow: number; valueUsd: number; peakValueUsd: number; basisUsd: number; partials: number }, x: UsdTargets, t = BRL_TARGET): TargetDecision {
+  const brl = (usd: number) => (usd * (t.capBrl / x.capUsd)).toFixed(2);
+  if (o.netNow >= x.capUsd) return { kind: "exit", reason: `meta de R$ ${t.capBrl} atingida: +US$ ${o.netNow.toFixed(2)} líquido (≈ R$ ${brl(o.netNow)})` };
+  if (o.partials === 0) {
+    if (o.netNow >= x.floorUsd) return { kind: "partial", fraction: t.firstSellFraction, reason: `R$ ${t.floorBrl} atingidos (+US$ ${o.netNow.toFixed(2)}): vende metade e garante o lucro; a outra metade segue até R$ ${t.capBrl}` };
+    return null;
+  }
+  const peak = Math.max(o.peakValueUsd, o.valueUsd);
+  if (peak > 0 && o.valueUsd <= peak * (1 - t.runnerTrail)) return { kind: "exit", reason: `stop móvel: a metade restante caiu ${Math.round(t.runnerTrail * 100)}% do topo (total +US$ ${o.netNow.toFixed(2)} ≈ R$ ${brl(o.netNow)})` };
+  if (o.basisUsd > 0 && o.valueUsd <= o.basisUsd) return { kind: "exit", reason: `metade restante voltou ao preço de entrada (total +US$ ${o.netNow.toFixed(2)} ≈ R$ ${brl(o.netNow)})` };
+  return null;
+}
 
 /**
  * Most of a buy's "fee" is the rent (~0.0015–0.002 SOL ≈ US$ 0.09) to open the token account, and it comes back
@@ -323,17 +342,10 @@ export interface UsdTargets {
   capUsd: number;
 }
 
-/** R$ 5 / R$ 10 in dollars at the current quote (fallback quote when it is missing). */
+/** R$ 4 / R$ 10 in dollars at the current quote (fallback quote when it is missing). */
 export function brlTargetsUsd(usdBrl: number | null | undefined, t = BRL_TARGET): UsdTargets {
   const r = usdBrl != null && usdBrl > 0 ? usdBrl : t.fallbackUsdBrl;
   return { floorUsd: Math.round((t.floorBrl / r) * 100) / 100, capUsd: Math.round((t.capBrl / r) * 100) / 100 };
-}
-
-/** Exit reason for the R$ 5 / R$ 10 rule, or null to keep holding. `netNow`/`netPeak` are US$ net of fees. */
-export function brlTargetExit(netNow: number, netPeak: number, x: UsdTargets, t = BRL_TARGET): string | null {
-  if (netNow >= x.capUsd) return `meta de R$ ${t.capBrl} atingida: +US$ ${netNow.toFixed(2)} líquido (≈ R$ ${(netNow * (t.capBrl / x.capUsd)).toFixed(2)})`;
-  if (netPeak >= x.floorUsd && netNow <= x.floorUsd) return `lucro de R$ ${t.floorBrl} garantido: +US$ ${netNow.toFixed(2)} líquido (topo foi +US$ ${netPeak.toFixed(2)})`;
-  return null;
 }
 
 export type ExitDecision =
@@ -353,8 +365,7 @@ export function evaluateExit(pos: OpenPosition, valueUsd: number, t: TokenState,
   if (t.liquidityUsd != null && t.liquidityUsd < 0.8 * pos.entryLiquidityUsd) return { action: "exit", reason: "liquidez caiu mais de 20% desde a entrada", stopRet };
   const invested = pos.entryCostUsd && pos.entryCostUsd > 0 ? pos.entryCostUsd : pos.costBasisUsd;
   const netProfit = (pos.realizedUsd ?? 0) + valueUsd - pos.costBasisUsd - BRL_TARGET.sellFeeUsd;
-  const netPeak = (pos.realizedUsd ?? 0) + Math.max(pos.peakValueUsd, valueUsd) - pos.costBasisUsd - BRL_TARGET.sellFeeUsd;
-  const brlExit = brlTargetExit(netProfit, netPeak, targets);
+  const brl = brlTargetDecision({ netNow: netProfit, valueUsd, peakValueUsd: pos.peakValueUsd, basisUsd: pos.costBasisUsd, partials: pos.partials }, targets);
   // Unlocked LP (copies included): small and fast — the creator can pull the pool at any time.
   if (pos.lpUnlocked && invested > 0) {
     if (netProfit / invested >= FLASH_EXIT.takeProfitPct) {
@@ -368,7 +379,8 @@ export function evaluateExit(pos: OpenPosition, valueUsd: number, t: TokenState,
   // protective exits: risk/liquidity above, the initial stop, and a wide trailing (30% off the peak).
   if (pos.copied) {
     // Owner rule (dez/2026): copies also take the R$ 5 / R$ 10 target and leave after 6 h, without waiting for the trader.
-    if (brlExit) return { action: "exit", reason: `cópia: ${brlExit}`, stopRet };
+    if (brl?.kind === "exit") return { action: "exit", reason: `cópia: ${brl.reason}`, stopRet };
+    if (brl?.kind === "partial") return { action: "partial", fraction: brl.fraction, reason: `cópia: ${brl.reason}`, stopRet };
     if ((now - Date.parse(pos.openedAt)) / 3_600_000 >= COPY_MAX_HOLD_H) {
       return { action: "exit", reason: `cópia: tempo máximo de ${COPY_MAX_HOLD_H} h (${netProfit >= 0 ? "+" : "−"}US$ ${Math.abs(netProfit).toFixed(2)})`, stopRet };
     }
@@ -376,7 +388,8 @@ export function evaluateExit(pos: OpenPosition, valueUsd: number, t: TokenState,
     if (ret <= copyStop) return { action: "exit", reason: trailing ? "cópia: proteção de lucro (caiu 30% do pico)" : "cópia: stop inicial atingido", stopRet: copyStop };
     return { action: "hold", stopRet: copyStop };
   }
-  if (brlExit) return { action: "exit", reason: brlExit, stopRet };
+  if (brl?.kind === "exit") return { action: "exit", reason: brl.reason, stopRet };
+  if (brl?.kind === "partial") return { action: "partial", fraction: brl.fraction, reason: brl.reason, stopRet };
   if (ret <= stopRet) return { action: "exit", reason: trailing ? "trailing stop atingido" : "stop inicial atingido", stopRet };
 
   if (pos.partials === 0 && ret >= 0.4) return { action: "partial", fraction: 1 / 3, reason: "realização parcial em +40%", stopRet };

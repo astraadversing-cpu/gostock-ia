@@ -24,7 +24,7 @@ import {
 } from "@gostock/core";
 import type { Analyst } from "./ai.ts";
 import { Source } from "./http.ts";
-import { USDC_MINT, type Jupiter } from "./jupiter.ts";
+import { USDC_MINT, fractionOf, type Jupiter } from "./jupiter.ts";
 import { SOL_MINT, type Executor, type SwapFill } from "./executor.ts";
 import type { WalletService } from "./wallet.ts";
 import { isNotMemecoin } from "./titan.ts";
@@ -454,17 +454,19 @@ export class PumpRoom {
       const peak = Math.max(Number(p.peak_value_usd ?? 0), value);
       await this.db.from("pump_positions").update({ last_value_usd: value, peak_value_usd: peak, last_check_at: new Date().toISOString() }).eq("id", id);
       const d = evaluatePumpExit(
-        { costBasisUsd: Number(p.cost_basis_usd), peakValueUsd: peak, realizedUsd: Number(p.realized_pnl_usd ?? 0) + refundableRentUsd(p.fees_usd, p.rent_reclaimed_at), openedAt: p.opened_at as string },
+        { costBasisUsd: Number(p.cost_basis_usd), partials: Number(p.partials ?? 0), peakValueUsd: peak, realizedUsd: Number(p.realized_pnl_usd ?? 0) + refundableRentUsd(p.fees_usd, p.rent_reclaimed_at), openedAt: p.opened_at as string },
         value,
         now,
         pumpProfitTargetUsd(this.usdBrl),
         pumpProfitCapUsd(this.usdBrl),
       );
       if (d.action === "exit") await this.sell({ ...p, last_value_usd: value }, d.reason);
+      else if (d.action === "partial") await this.sell({ ...p, last_value_usd: value }, d.reason, d.fraction);
     }
   }
 
-  private async sell(p: Record<string, unknown>, reason: string) {
+  /** Sells `fraction` of the position (1 = everything). A partial sell keeps the rest open. */
+  private async sell(p: Record<string, unknown>, reason: string, fraction = 1) {
     const id = p.id as string;
     if (this.busy.has(id)) return;
     this.busy.add(id);
@@ -480,14 +482,17 @@ export class PumpRoom {
         await this.writeOff(p, "sem tokens na carteira");
         return;
       }
+      const partial = fraction < 1;
+      const sellQty = partial ? fractionOf(qty, fraction) : qty;
+      if (sellQty === "0") return;
       const { data: order } = await this.db
         .from("pump_orders")
-        .insert({ user_id: owner, position_id: id, idempotency_key: `pump-sell-${id}-${Date.now()}`, side: "sell", mint, amount_in: qty, status: "pending", reason })
+        .insert({ user_id: owner, position_id: id, idempotency_key: `pump-sell-${id}-${Date.now()}`, side: "sell", mint, amount_in: sellQty, status: "pending", reason })
         .select("id")
         .single();
       if (!order) return;
       await this.db.from("pump_positions").update({ status: "closing" }).eq("id", id);
-      const fill = await this.exec.swap(mint, USDC_MINT, qty, async (sig, meta) => {
+      const fill = await this.exec.swap(mint, USDC_MINT, sellQty, async (sig, meta) => {
         await this.db.from("pump_orders").update({ status: "submitted", signature: sig, quote: meta }).eq("id", order.id);
       }, { urgent: true, priority: true });
       await this.settleFees(fill, order.id as string);
@@ -509,10 +514,11 @@ export class PumpRoom {
       }
       this.exitFailures.delete(id);
       const got = Number(fill.outputReceived) / 1e6;
-      const soldAtomic = fill.inputSpent > 0n ? fill.inputSpent : BigInt(qty);
+      const soldAtomic = fill.inputSpent > 0n ? fill.inputSpent : BigInt(sellQty);
       const remaining = BigInt(toAtomic(p.qty)) - soldAtomic > 0n ? BigInt(toAtomic(p.qty)) - soldAtomic : 0n;
-      // Anything left is dust or transfer fees: the whole basis is closed with this sell.
-      const basis = Number(p.cost_basis_usd);
+      // Full exit: anything left is dust or transfer fees, so the whole basis is closed with this sell.
+      const soldShare = partial ? Math.min(1, Number(soldAtomic) / Number(BigInt(qty))) : 1;
+      const basis = Number(p.cost_basis_usd) * soldShare;
       const gross = got - basis;
       await this.wallet.postLedger(
         [
@@ -527,6 +533,27 @@ export class PumpRoom {
       const realized = gross - (feeUsd ?? 0);
       const total = Number(p.realized_pnl_usd ?? 0) + realized;
       await this.db.from("pump_orders").update({ status: "finalized", actual_out: got, expected_out: got, fee_sol: -fill.solDelta, fee_usd: feeUsd, realized_pnl_usd: realized, finalized_at: new Date().toISOString() }).eq("id", order.id);
+      if (partial && remaining > 0n) {
+        const kept = 1 - soldShare;
+        await this.db
+          .from("pump_positions")
+          .update({
+            status: "open",
+            qty: remaining.toString(),
+            cost_basis_usd: Number(p.cost_basis_usd) - basis,
+            realized_pnl_usd: total,
+            fees_usd: Number(p.fees_usd ?? 0) + (feeUsd ?? 0),
+            partials: Number(p.partials ?? 0) + 1,
+            // the runner's trailing starts from what is left now
+            peak_value_usd: Number(p.last_value_usd ?? 0) * kept,
+            last_value_usd: Number(p.last_value_usd ?? 0) * kept,
+          })
+          .eq("id", id);
+        await this.alert("success", "SELL_EXECUTED", "METADE VENDIDA", `${sym}: ${reason}. Esta venda: +US$ ${realized.toFixed(2)}; garantido até agora: +US$ ${total.toFixed(2)} (líquido de taxas).`, { mint, realized_usd: realized, signature: fill.signature });
+        this.think(`${sym}: vendi metade com lucro garantido de +US$ ${total.toFixed(2)}. A outra metade segue até R$ 10 (sai se cair 10% do topo).`);
+        this.log("info", "sala pump: metade vendida", { symbol: sym, realized, total });
+        return;
+      }
       await this.db
         .from("pump_positions")
         .update({ status: "closed", qty: remaining.toString(), cost_basis_usd: 0, realized_pnl_usd: total, fees_usd: Number(p.fees_usd ?? 0) + (feeUsd ?? 0), closed_at: new Date().toISOString(), exit_reason: reason, last_value_usd: 0 })

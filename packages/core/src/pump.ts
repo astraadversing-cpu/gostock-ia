@@ -1,4 +1,5 @@
 // Sala Pump v2 — pure rules (shared by engine and web, unit-tested).
+import { BRL_TARGET, brlTargetDecision } from "./hunter.ts";
 // Owner rule (dez/2026): no brand-new launches. Only memecoins whose POOL is already growing hard, entered only
 // when the study of the recorded history says the move is likely to pay US$ 3 (R$ 15) before the stop.
 // "Likely" is measured, never assumed: hit rates come from 1-minute snapshots of the last 72 h, and the robot
@@ -47,9 +48,9 @@ export const PUMP_RULES = {
 
 /** Exits match the study: target first, stop −20%, 90 minutes. */
 export const PUMP_EXIT = {
-  /** Owner rule (dez/2026), both rooms: fixed +R$ 4 net per trade, then it sells everything automatically. */
+  /** Owner rule (dez/2026), both rooms: at +R$ 4 net sells half; the other half runs to +R$ 10 (10% trailing). */
   profitTargetBrl: 4,
-  profitCapBrl: 4,
+  profitCapBrl: 10,
   profitTargetUsdFallback: 0.71,
   /** Network fee of the sell itself (measured ≈ US$ 0.0004; a margin for priority fees). */
   sellFeeUsd: 0.01,
@@ -253,6 +254,8 @@ export function pumpProfitTargetUsd(usdBrl: number | null, x = PUMP_EXIT): numbe
 
 export interface PumpOpen {
   costBasisUsd: number;
+  /** Sells already done on this position (0 = none). */
+  partials?: number;
   /** Highest sell value seen (for the R$ 5 guarantee). */
   peakValueUsd: number;
   /** Already booked on the position (the buy's network fee comes in negative). */
@@ -260,7 +263,7 @@ export interface PumpOpen {
   openedAt: string;
 }
 
-export type PumpExit = { action: "hold"; reason: null } | { action: "exit"; reason: string };
+export type PumpExit = { action: "hold"; reason: null } | { action: "exit"; reason: string } | { action: "partial"; fraction: number; reason: string };
 
 /** R$ 10 cap in dollars at the current quote. */
 export function pumpProfitCapUsd(usdBrl: number | null, x = PUMP_EXIT): number {
@@ -274,9 +277,9 @@ export function evaluatePumpExit(p: PumpOpen, valueUsd: number, now: number, tar
   const ret = valueUsd / basis - 1;
   const pct = (v: number) => `${v >= 0 ? "+" : ""}${Math.round(v * 100)}%`;
   const netGain = valueUsd - basis + p.realizedUsd - x.sellFeeUsd;
-  const netPeak = Math.max(p.peakValueUsd, valueUsd) - basis + p.realizedUsd - x.sellFeeUsd;
-  if (netGain >= capUsd) return { action: "exit", reason: `meta de R$ ${x.profitCapBrl}: +US$ ${netGain.toFixed(2)} líquido (${pct(ret)})` };
-  if (netPeak >= targetUsd && netGain <= targetUsd) return { action: "exit", reason: `lucro de R$ ${x.profitTargetBrl} garantido: +US$ ${netGain.toFixed(2)} líquido (${pct(ret)})` };
+  const d = brlTargetDecision({ netNow: netGain, valueUsd, peakValueUsd: p.peakValueUsd, basisUsd: basis, partials: p.partials ?? 0 }, { floorUsd: targetUsd, capUsd }, { ...BRL_TARGET, floorBrl: x.profitTargetBrl, capBrl: x.profitCapBrl, sellFeeUsd: x.sellFeeUsd });
+  if (d?.kind === "exit") return { action: "exit", reason: d.reason };
+  if (d?.kind === "partial") return { action: "partial", fraction: d.fraction, reason: d.reason };
   if (ret <= x.stopLoss) return { action: "exit", reason: `stop: ${pct(ret)}` };
   const ageMin = (now - Date.parse(p.openedAt)) / 60_000;
   if (ageMin >= x.maxHoldMin) return { action: "exit", reason: `tempo máximo de ${x.maxHoldMin} min (${pct(ret)})` };
