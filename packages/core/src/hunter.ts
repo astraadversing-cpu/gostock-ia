@@ -267,7 +267,15 @@ export interface OpenPosition {
   realizedUsd?: number;
   /** USD originally spent on the entry (whole position, before partial sales). */
   entryCostUsd?: number;
+  /** Entered with unlocked LP: the creator can drain the pool at any time → "modo relâmpago". */
+  lpUnlocked?: boolean;
 }
+
+/**
+ * Owner rule (dez/2026), "modo relâmpago" for unlocked-LP tokens: both rugs of the day (NOF, SHKRELI) rose
+ * steadily for ~35 min and were drained at once. Take a quick +10% net or leave after 20 min, whatever comes first.
+ */
+export const FLASH_EXIT = { takeProfitPct: 0.1, maxHoldMin: 20 };
 
 /**
  * Owner rule (dez/2026): once a trade is up this much net (fees included) on what was invested, sell it all
@@ -292,6 +300,14 @@ export function evaluateExit(pos: OpenPosition, valueUsd: number, t: TokenState,
   if (t.liquidityUsd != null && t.liquidityUsd < 0.8 * pos.entryLiquidityUsd) return { action: "exit", reason: "liquidez caiu mais de 20% desde a entrada", stopRet };
   const invested = pos.entryCostUsd && pos.entryCostUsd > 0 ? pos.entryCostUsd : pos.costBasisUsd;
   const netProfit = (pos.realizedUsd ?? 0) + valueUsd - pos.costBasisUsd;
+  if (pos.lpUnlocked && invested > 0) {
+    if (netProfit / invested >= FLASH_EXIT.takeProfitPct) {
+      return { action: "exit", reason: `modo relâmpago: lucro de +${Math.round((netProfit / invested) * 100)}% (+US$ ${netProfit.toFixed(2)}) garantido antes do criador poder tirar a liquidez`, stopRet };
+    }
+    if ((now - Date.parse(pos.openedAt)) / 60_000 >= FLASH_EXIT.maxHoldMin) {
+      return { action: "exit", reason: `modo relâmpago: ${FLASH_EXIT.maxHoldMin} min na posição (liquidez destravada)`, stopRet };
+    }
+  }
   if (invested > 0 && netProfit / invested >= TAKE_PROFIT_PCT) {
     return { action: "exit", reason: `lucro-alvo atingido: +${Math.round((netProfit / invested) * 100)}% (+US$ ${netProfit.toFixed(2)}, meta +${Math.round(TAKE_PROFIT_PCT * 100)}%)`, stopRet };
   }

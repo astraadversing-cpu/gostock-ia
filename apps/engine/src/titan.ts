@@ -67,6 +67,7 @@ interface EntryPlan {
   quotedTokenAtomic: string;
   quotedSellUsd: number;
   roundTripCost: number;
+  lpUnlocked?: boolean;
 }
 
 export interface HunterStats {
@@ -351,6 +352,7 @@ export class Titan {
             quotedTokenAtomic: rt.tokenAtomic,
             quotedSellUsd: rt.sellUsd,
             roundTripCost: rt.cost,
+            lpUnlocked: a.f.lpUnlocked,
           };
           if (s.mode === "assisted") await this.requestApproval(plan);
           else await this.openReal(plan, "autonomous", null);
@@ -398,6 +400,7 @@ export class Titan {
         trough_value_usd: rt.sellUsd,
         peak_volume_m5: a.t.volumeM5,
         entry_risk_level: a.t.riskLevel,
+        entry_lp_unlocked: a.f.lpUnlocked,
         entry_reason: aiThesis ? `${reason}. IA: ${aiThesis.slice(0, 200)}` : reason,
         opportunity_id: opportunityId ?? null,
         last_check_at: new Date().toISOString(),
@@ -491,6 +494,7 @@ export class Titan {
         entryRiskLevel: (p.entry_risk_level as TokenState["riskLevel"]) ?? null,
         realizedUsd: Number(p.realized_pnl_usd ?? 0),
         entryCostUsd: Number(p.cost_usd ?? 0),
+        lpUnlocked: Boolean(p.entry_lp_unlocked),
       };
       const d = evaluateExit(open, value, t, now);
       await this.db
@@ -835,6 +839,7 @@ export class Titan {
         trough_value_usd: estValue,
         peak_volume_m5: plan.volumeM5,
         entry_risk_level: plan.riskLevel,
+        entry_lp_unlocked: Boolean(plan.lpUnlocked),
         entry_reason: plan.aiThesis ? `${plan.reason}. IA: ${plan.aiThesis.slice(0, 200)}` : plan.reason,
         opportunity_id: plan.opportunityId,
         last_check_at: new Date().toISOString(),

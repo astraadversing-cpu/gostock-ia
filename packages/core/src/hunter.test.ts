@@ -160,6 +160,16 @@ test("exit: +60% net on what was invested sells everything", () => {
   assert.equal(evaluateExit(pos({ costBasisUsd: 6.67, peakValueUsd: 11.8, entryCostUsd: 10, partials: 1, realizedUsd: 2 }), 11.8, token(), now).action, "exit");
 });
 
+test("exit: modo relâmpago for unlocked LP (+10% net or 20 min)", () => {
+  const d = evaluateExit(pos({ lpUnlocked: true, entryCostUsd: 10 }), 11.1, token(), now);
+  assert.equal(d.action, "exit");
+  assert.match((d as { reason: string }).reason, /relâmpago/);
+  assert.equal(evaluateExit(pos({ lpUnlocked: true, entryCostUsd: 10 }), 10.5, token(), now).action, "hold");
+  assert.equal(evaluateExit(pos({ lpUnlocked: true, entryCostUsd: 10, openedAt: iso(21) }), 10.5, token(), now).action, "exit");
+  // locked LP keeps the normal rules
+  assert.equal(evaluateExit(pos({ entryCostUsd: 10, openedAt: iso(21) }), 11.1, token(), now).action, "hold");
+});
+
 test("exit: liquidity pull and new critical risk exit immediately", () => {
   assert.match((evaluateExit(pos(), 10.5, token({ liquidityUsd: 70_000 }), now) as { reason: string }).reason, /liquidez/);
   assert.match((evaluateExit(pos(), 10.5, token({ riskLevel: "danger" }), now) as { reason: string }).reason, /crítico/);
