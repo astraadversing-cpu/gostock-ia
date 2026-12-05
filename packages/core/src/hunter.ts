@@ -208,8 +208,9 @@ export function preQuoteVetoes(mint: string, f: Features, p: PortfolioState, l: 
   const v: string[] = [];
   if (f.riskLevel === "danger") v.push("RugCheck aponta risco crítico");
   if (f.riskLevel == null || f.riskLevel === "unknown") v.push("risco do token ainda não verificado");
-  // Owner rule (dez/2026): unlocked LP is a risk the owner accepts. No veto; such entries get half size (convictionMultiplier)
-  // and the emergency exit still sells when the sell quote disappears.
+  // Owner rule (dez/2026): pools with unlocked LP can be drained by the creator at any time. Tried allowing them
+  // (half size + modo relâmpago) and lost NOF, SHKRELI and Vtrain to rugs the same night (Vtrain in 38 s). No entries.
+  if (f.lpUnlocked) v.push("liquidez do pool destravada (criador pode retirar a qualquer momento)");
   if ((f.liquidityUsd ?? 0) < ENTRY_GATES.minLiquidityUsd) v.push(`liquidez abaixo de US$ ${ENTRY_GATES.minLiquidityUsd / 1000} mil`);
   if (f.snapshotAgeS == null || f.snapshotAgeS > ENTRY_GATES.maxSnapshotAgeS) v.push("dados de mercado desatualizados");
   if (f.extension != null && f.extension > ENTRY_GATES.maxExtension) v.push(`preço mais de ${Math.round(ENTRY_GATES.maxExtension * 100)}% acima da média da última hora`);
