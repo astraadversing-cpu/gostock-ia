@@ -1,3 +1,4 @@
+import Link from "next/link";
 import QRCode from "qrcode";
 import { ArrowDownToLine, ArrowUpFromLine, Bot, BrainCircuit, FlaskConical, History, Rocket, ShieldAlert, Wallet } from "lucide-react";
 import { PUMP_EXIT, PUMP_RULES, pumpProfitTargetUsd, refundableRentUsd, type PumpStudy, type WorkerInfo } from "@gostock/core";
@@ -5,7 +6,7 @@ import { AutoRefresh } from "@/components/auto-refresh";
 import { Empty, PageHeader, Panel, fmtDateTime } from "@/components/ui";
 import { createSupabaseServer } from "@/lib/supabase/server";
 import { CopyAddress } from "../carteira/wallet-forms";
-import { ClosePosition, PumpToggle, PumpWithdrawForm } from "./forms";
+import { ClosePosition, PumpToggle } from "./forms";
 import { PumpEngineStats, PumpHero } from "./hero";
 
 export const dynamic = "force-dynamic";
@@ -50,8 +51,6 @@ export default async function PumpPage() {
   ];
 
   const pumpWallet = wallets?.find((w) => w.kind === "pump");
-  const dest = wallets?.filter((w) => w.kind === "withdrawal").sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0] ?? null;
-  const destActive = dest ? Date.parse(dest.active_from) <= now : false;
   const qr = pumpWallet ? await QRCode.toString(pumpWallet.address, { type: "svg", margin: 1, width: 168, color: { dark: "#e8eefb", light: "#00000000" } }) : null;
 
   const closedRows = closed ?? [];
@@ -256,18 +255,13 @@ export default async function PumpPage() {
           )}
         </Panel>
 
-        <Panel title="Sacar da Sala Pump" icon={ArrowUpFromLine}>
-          {dest ? (
-            <>
-              <p className="text-[12px] text-muted mb-3">
-                Vai para a sua carteira de saque <span className="font-mono">{dest.address.slice(0, 6)}…{dest.address.slice(-4)}</span>
-                {destActive ? "." : ` (libera em ${fmtDateTime(dest.active_from)}).`}
-              </p>
-              <PumpWithdrawForm disabled={!destActive || !pumpWallet} />
-            </>
-          ) : (
-            <p className="text-[13px] text-muted">Cadastre primeiro a carteira de saque na tela Carteira (o mesmo destino serve para as duas carteiras).</p>
-          )}
+        <Panel title="Sacar" icon={ArrowUpFromLine}>
+          <p className="text-[13px] text-muted">
+            O rendimento desta sala é sacado junto com o da tela inicial, num saque só, somando o resultado das duas carteiras.
+          </p>
+          <Link href="/carteira" className="btn-ghost !border-line w-full inline-flex items-center justify-center gap-2 mt-3">
+            <ArrowUpFromLine size={15} /> Sacar rendimento na Carteira
+          </Link>
           {withdrawals && withdrawals.length > 0 && (
             <ul className="text-[12px] space-y-1 border-t border-line pt-2 mt-3">
               {withdrawals.map((w) => (

@@ -33,13 +33,16 @@ export default async function WalletPage() {
     supabase.from("balances").select("account,asset,amount"),
     supabase.from("settings").select("real_trading_unlocked,mode,trading_enabled").single(),
     supabase.from("worker_heartbeats").select("info,last_seen").order("last_seen", { ascending: false }).limit(1).maybeSingle(),
-    supabase.rpc("get_yield"),
+    supabase.rpc("get_yield_all"),
   ]);
-  const y = (yieldData ?? {}) as { earned?: number; withdrawn?: number; free_usdc?: number; withdrawable?: number };
-  const yEarned = n(y.earned);
-  const yWithdrawn = n(y.withdrawn);
+  // Rendimento of BOTH wallets summed (owner request): a loss in one room is discounted from the other's profit.
+  const y = (yieldData ?? {}) as { main_earned?: number; main_withdrawn?: number; pump_earned?: number; pump_withdrawn?: number; total_left?: number; withdrawable?: number };
+  const yMain = n(y.main_earned);
+  const yPump = n(y.pump_earned);
+  const yEarned = yMain + yPump;
+  const yWithdrawn = n(y.main_withdrawn) + n(y.pump_withdrawn);
   const yAvail = n(y.withdrawable);
-  const yLeft = yEarned - yWithdrawn;
+  const yLeft = n(y.total_left);
   const info = (hb?.info ?? {}) as WorkerInfo;
   const fx = info.fx;
   const walletInfo = info.wallet;
@@ -161,7 +164,7 @@ export default async function WalletPage() {
           <ConvertForm maxSol={availSol - 0.03} />
         </Panel>
 
-        <Panel title="Sacar rendimento" icon={PiggyBank} className="lg:col-span-3">
+        <Panel title="Sacar rendimento · as 2 salas somadas" icon={PiggyBank} className="lg:col-span-3">
           <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
             <div>
               <p className="text-[12px] text-muted">Disponível para saque agora</p>
@@ -169,7 +172,15 @@ export default async function WalletPage() {
               <p className="text-[13px] text-muted font-mono">{brlTxt(yAvail)}</p>
               <dl className="space-y-2 text-[13px] mt-4">
                 <div className="flex justify-between gap-3">
-                  <dt className="text-muted">Rendimento líquido realizado</dt>
+                  <dt className="text-muted">Tela inicial (GoStock)</dt>
+                  <dd className={`font-mono ${yMain > 0 ? "text-[#1fd17a]" : yMain < 0 ? "text-[#ff6b7a]" : ""}`}>{usdTxt(yMain)}</dd>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <dt className="text-muted">Sala Pump</dt>
+                  <dd className={`font-mono ${yPump > 0 ? "text-[#1fd17a]" : yPump < 0 ? "text-[#ff6b7a]" : ""}`}>{usdTxt(yPump)}</dd>
+                </div>
+                <div className="flex justify-between gap-3 border-t border-line/60 pt-2">
+                  <dt className="text-muted">Rendimento líquido das 2 salas</dt>
                   <dd className={`font-mono ${yEarned > 0 ? "text-[#1fd17a]" : yEarned < 0 ? "text-[#ff6b7a]" : ""}`}>{usdTxt(yEarned)}</dd>
                 </div>
                 <div className="flex justify-between gap-3">
@@ -189,8 +200,8 @@ export default async function WalletPage() {
               <ul className="text-[12px] text-muted list-disc pl-4 space-y-1 mb-3">
                 <li>Só conta lucro <b className="text-ink">já realizado</b> (vendas concluídas), com todas as taxas descontadas. Lucro de posição aberta não entra.</li>
                 <li>O capital depositado não é tocado e o bot <b className="text-ink">continua operando</b> normalmente.</li>
-                <li>Se houver prejuízo depois, ele é descontado do rendimento antes de liberar um novo saque.</li>
-                <li>Vai em USDC para o seu destino cadastrado.</li>
+                <li>Soma as <b className="text-ink">duas carteiras</b>: o prejuízo de uma sala é descontado do lucro da outra antes de liberar o saque.</li>
+                <li>Um saque só: o motor tira primeiro da carteira da Sala Pump e o resto da carteira principal, e manda tudo em USDC para o seu destino cadastrado.</li>
               </ul>
               <YieldWithdrawForm disabled={!destActive || walletInfo?.status !== "ready"} max={yAvail} />
               {!destActive && <p className="text-[11px] text-muted mt-2">{dest ? `O destino libera em ${fmtDateTime(dest.active_from)}.` : "Cadastre um destino de saque abaixo."}</p>}

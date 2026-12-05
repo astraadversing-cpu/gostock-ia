@@ -1,9 +1,9 @@
 "use client";
 
-import { useActionState, useState, useTransition } from "react";
+import { useState, useTransition } from "react";
 import { Power, X } from "lucide-react";
 import { useStatus } from "@/components/status-provider";
-import { closePumpPosition, requestPumpWithdrawal, setPumpEnabled, type ActionState } from "./actions";
+import { closePumpPosition, setPumpEnabled, type ActionState } from "./actions";
 
 function Msg({ s }: { s: ActionState }) {
   if (!s.message) return null;
@@ -80,34 +80,5 @@ export function ClosePosition({ id, label }: { id: string | null; label?: string
       </button>
       {msg.message && <span className={`text-[11px] mt-1 ${msg.ok ? "text-[#1fd17a]" : "text-[#ff8a95]"}`}>{msg.message}</span>}
     </div>
-  );
-}
-
-export function PumpWithdrawForm({ disabled }: { disabled: boolean }) {
-  const [state, action, pending] = useActionState(requestPumpWithdrawal, {});
-  return (
-    <form action={action} className="space-y-3">
-      <div className="grid grid-cols-[110px_1fr] gap-2">
-        <label className="field">
-          <span>Ativo</span>
-          <select name="asset" className="h-11 rounded-xl bg-graphite-2 border border-line px-3 text-[16px]">
-            <option value="USDC">USDC</option>
-            <option value="SOL">SOL</option>
-          </select>
-        </label>
-        <label className="field">
-          <span>Valor</span>
-          <input name="amount" inputMode="decimal" placeholder="0,00" required />
-        </label>
-      </div>
-      <label className="field">
-        <span>Código 2FA</span>
-        <input name="code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} placeholder="000000" required />
-      </label>
-      <button className="btn-primary w-full" disabled={pending || disabled}>
-        {pending ? "Enviando…" : "SACAR DA SALA PUMP"}
-      </button>
-      <Msg s={state} />
-    </form>
   );
 }
