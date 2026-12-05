@@ -1,0 +1,228 @@
+import { Banknote, Bot, ChartCandlestick, History, KeyRound, SlidersHorizontal } from "lucide-react";
+import type { WorkerInfo } from "@gostock/core";
+import { AutoRefresh } from "@/components/auto-refresh";
+import { Empty, PageHeader, Panel, fmtDateTime, timeAgo } from "@/components/ui";
+import { createSupabaseServer } from "@/lib/supabase/server";
+import { CredentialsForm, PowerForm, SettingsForm, type SettingsView } from "./forms";
+
+export const dynamic = "force-dynamic";
+export const metadata = { title: "Opções Binárias · GoStock.IA" };
+
+const money = (v: number, cur: string | null, sign = false) =>
+  `${sign ? (v > 0 ? "+" : v < 0 ? "−" : "") : ""}${cur === "USD" || !cur ? "US$" : cur} ${Math.abs(v).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const tone = (v: number) => (v > 0 ? "text-[#1fd17a]" : v < 0 ? "text-[#ff6b7a]" : "text-muted");
+
+const STATUS: Record<string, { label: string; cls: string }> = {
+  open: { label: "aberto", cls: "text-[#5ab0ff]" },
+  won: { label: "acertou", cls: "text-[#1fd17a]" },
+  lost: { label: "errou", cls: "text-[#ff6b7a]" },
+  sold: { label: "vendido", cls: "text-muted" },
+  cancelled: { label: "cancelado", cls: "text-muted" },
+  failed: { label: "falhou", cls: "text-[#ff8a95]" },
+};
+
+type Trade = {
+  id: string;
+  direction: "CALL" | "PUT";
+  symbol: string;
+  stake: number;
+  payout: number | null;
+  status: string;
+  profit: number | null;
+  confidence: number | null;
+  reason: string | null;
+  error: string | null;
+  account_type: string;
+  duration: number;
+  duration_unit: string;
+  opened_at: string;
+};
+
+export default async function BinaryPage() {
+  const supabase = await createSupabaseServer();
+  const now = Date.now();
+  const [{ data: st }, { data: trades }, { data: hb }] = await Promise.all([
+    supabase.from("binary_settings").select("*").maybeSingle(),
+    supabase.from("binary_trades").select("id,direction,symbol,stake,payout,status,profit,confidence,reason,error,account_type,duration,duration_unit,opened_at").order("opened_at", { ascending: false }).limit(50),
+    supabase.from("worker_heartbeats").select("info,last_seen").order("last_seen", { ascending: false }).limit(1).maybeSingle(),
+  ]);
+  const b = (hb?.info as WorkerInfo | undefined)?.binary;
+  const engineOnline = hb?.last_seen ? now - Date.parse(hb.last_seen as string) < 60_000 : false;
+  const hasCreds = Boolean(st?.credentials_at);
+  const enabled = Boolean(st?.enabled);
+  const connected = engineOnline && b?.state === "conectado";
+  const list = (trades ?? []) as unknown as Trade[];
+  const cur = b?.currency ?? "USD";
+  const settled = list.filter((t) => t.status === "won" || t.status === "lost");
+  const allProfit = settled.reduce((a, t) => a + Number(t.profit ?? 0), 0);
+
+  const settings: SettingsView = {
+    account_type: (st?.account_type as string) ?? "real",
+    symbol: (st?.symbol as string) ?? "R_100",
+    stake: Number(st?.stake ?? 1),
+    duration: Number(st?.duration ?? 5),
+    duration_unit: (st?.duration_unit as string) ?? "m",
+    max_trades_day: Number(st?.max_trades_day ?? 10),
+    daily_loss_limit: Number(st?.daily_loss_limit ?? 5),
+    max_consecutive_losses: Number(st?.max_consecutive_losses ?? 3),
+    min_confidence: Number(st?.min_confidence ?? 65),
+    min_payout_pct: Number(st?.min_payout_pct ?? 80),
+  };
+
+  const chip = !engineOnline
+    ? { t: "MOTOR OFFLINE", c: "text-[#ff8a95] border-[#ff4d5e]/40" }
+    : enabled && connected
+      ? { t: "OPERANDO", c: "text-[#1fd17a] border-[#1fd17a]/40" }
+      : connected
+        ? { t: "PRONTO · DESLIGADO", c: "text-[#C9F59A] border-[#A8F02E]/50" }
+        : !hasCreds
+          ? { t: "AGUARDANDO DERIV", c: "text-muted border-line" }
+          : b?.state === "erro"
+            ? { t: "ERRO NA DERIV", c: "text-[#ff8a95] border-[#ff4d5e]/40" }
+            : { t: "CONECTANDO", c: "text-muted border-line" };
+
+  return (
+    <>
+      <AutoRefresh everyMs={15_000} />
+      <PageHeader
+        title="Opções Binárias"
+        subtitle="Robô de Sobe/Desce na Deriv com análise da IA. O dinheiro fica na sua conta da Deriv, separado da carteira Solana do GoStock."
+      >
+        <span className={`chip ${chip.c}`}>
+          <span className={`h-1.5 w-1.5 rounded-full ${enabled && connected ? "bg-current animate-pulse" : "bg-current"}`} />
+          {chip.t}
+        </span>
+      </PageHeader>
+
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 mb-4">
+        <Stat
+          label="Saldo na Deriv"
+          value={connected && b?.balance != null ? money(b.balance, cur) : "—"}
+          hint={connected ? `${b?.account_type === "real" ? "conta real" : "conta demo"} ${b?.account_id ?? ""}` : hasCreds ? "conectando…" : "conecte a Deriv"}
+        />
+        <Stat label="Robô" value={enabled ? "Ligado" : "Desligado"} valueClass={enabled ? "text-[#1fd17a]" : "text-muted"} hint={enabled ? (b?.paused ?? "procurando entrada") : "não abre operações"} />
+        <Stat
+          label="Hoje"
+          value={b ? money(b.today.profit, cur, true) : "—"}
+          valueClass={tone(b?.today.profit ?? 0)}
+          hint={b ? `${b.today.trades} operação(ões) · ${b.today.wins} acerto(s) · ${b.today.losses} erro(s)` : undefined}
+        />
+        <Stat
+          label="Desde o início"
+          value={settled.length ? money(allProfit, cur, true) : "—"}
+          valueClass={tone(allProfit)}
+          hint={settled.length ? `acerto ${Math.round((settled.filter((t) => Number(t.profit) > 0).length / settled.length) * 100)}% em ${settled.length}` : "nenhuma operação"}
+        />
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <div className="space-y-4 lg:col-span-1">
+          <Panel title="1 · Conectar a Deriv" icon={KeyRound}>
+            {!hasCreds && (
+              <ol className="list-decimal pl-5 space-y-1 text-[12px] text-muted mb-3">
+                <li>
+                  Entre no painel de desenvolvedor da Deriv (
+                  <a href="https://developers.deriv.com" target="_blank" rel="noreferrer" className="text-[#CFFF6B]">
+                    developers.deriv.com
+                  </a>
+                  ) com a sua conta.
+                </li>
+                <li>Registre um aplicativo do tipo <b>PAT</b> e copie o <b>App ID</b>.</li>
+                <li>
+                  Crie um <b>Personal Access Token</b> só com a permissão <b>trade</b> (sem permissão de pagamentos/saques). Ele aparece uma vez só: copie.
+                </li>
+                <li>Cole os dois aqui com o código 2FA.</li>
+              </ol>
+            )}
+            <CredentialsForm connected={hasCreds} tokenHint={(st?.token_hint as string) ?? null} appId={(st?.app_id_hint as string) ?? null} />
+            {hasCreds && b?.state === "erro" && b.last_error && <p className="msg-error mt-3">Deriv: {b.last_error}</p>}
+          </Panel>
+
+          <Panel title="2 · Depositar" icon={Banknote}>
+            <div className="space-y-2 text-[13px]">
+              <p>
+                O depósito é feito direto na Deriv (site ou app da Deriv → <b>Caixa / Depositar</b>), na conta de <b>Opções</b> {settings.account_type === "real" ? "real" : "demo"}.
+              </p>
+              <p className="text-muted text-[12px]">
+                Assim que o dinheiro cair, o saldo aparece aqui sozinho. Saques também são feitos pela Deriv: o robô não tem permissão para tirar dinheiro.
+              </p>
+              {connected && b?.balance != null && (
+                <p className={`text-[12px] ${b.balance >= settings.stake ? "text-[#1fd17a]" : "text-[#f5c46b]"}`}>
+                  {b.balance >= settings.stake
+                    ? `Saldo suficiente para ${Math.floor(b.balance / settings.stake)} operação(ões) de ${money(settings.stake, cur)}.`
+                    : `Saldo atual ${money(b.balance, cur)}: deposite pelo menos ${money(settings.stake, cur)} para o robô poder operar.`}
+                </p>
+              )}
+            </div>
+          </Panel>
+
+          <Panel title="3 · Ligar o robô" icon={Bot}>
+            <PowerForm enabled={enabled} connected={connected} accountType={settings.account_type} />
+            {enabled && b?.last_decision && (
+              <p className="text-[12px] text-muted mt-3">
+                Última análise {timeAgo(b.last_decision.at, now)}: {b.last_decision.text}
+              </p>
+            )}
+            {enabled && b?.last_error && b.state === "conectado" && <p className="msg-error mt-2">{b.last_error}</p>}
+          </Panel>
+        </div>
+
+        <div className="space-y-4 lg:col-span-2">
+          <Panel title="Ajustes e proteções" icon={SlidersHorizontal}>
+            <SettingsForm s={settings} />
+            <p className="text-[11px] text-muted mt-3">
+              Uma operação por vez. A IA analisa velas de 1 minuto no máximo a cada 3 minutos e só entra com a confiança mínima. Depois do limite de operações, da perda
+              máxima do dia ou das perdas seguidas, o robô para sozinho até o dia seguinte (meia-noite de Brasília). Cada aviso chega no celular.
+            </p>
+          </Panel>
+
+          <Panel title="Operações" icon={History}>
+            {!list.length ? (
+              <Empty icon={ChartCandlestick} title="Nenhuma operação ainda">
+                Quando o robô estiver ligado, cada entrada aparece aqui com a direção, o motivo da IA e o resultado.
+              </Empty>
+            ) : (
+              <ul className="divide-y divide-line/70">
+                {list.map((t) => {
+                  const s = STATUS[t.status] ?? { label: t.status, cls: "text-muted" };
+                  return (
+                    <li key={t.id} className="py-2.5 text-[13px]">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className={`font-semibold ${t.direction === "CALL" ? "text-[#1fd17a]" : "text-[#ff6b7a]"}`}>{t.direction === "CALL" ? "SOBE ↑" : "DESCE ↓"}</span>
+                        <span className="font-mono text-muted">{t.symbol}</span>
+                        <span className="font-mono">{money(Number(t.stake), cur)}</span>
+                        <span className="text-muted text-[12px]">
+                          {t.duration}
+                          {t.duration_unit === "m" ? " min" : " ticks"}
+                          {t.account_type === "demo" ? " · demo" : ""}
+                        </span>
+                        <span className={`ml-auto text-[12px] ${s.cls}`}>{s.label}</span>
+                        {t.profit != null && <span className={`font-mono ${tone(Number(t.profit))}`}>{money(Number(t.profit), cur, true)}</span>}
+                      </div>
+                      <p className="text-[11px] text-muted mt-0.5">
+                        {fmtDateTime(t.opened_at)}
+                        {t.confidence != null && ` · confiança ${t.confidence}%`}
+                        {t.reason && ` · ${t.reason}`}
+                        {t.error && ` · ${t.error}`}
+                      </p>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </Panel>
+        </div>
+      </div>
+    </>
+  );
+}
+
+function Stat({ label, value, hint, valueClass = "" }: { label: string; value: string; hint?: string; valueClass?: string }) {
+  return (
+    <div className="rounded-2xl border border-line bg-graphite/60 p-3">
+      <p className="text-[11px] uppercase tracking-[0.12em] text-muted">{label}</p>
+      <p className={`mt-1 text-[20px] font-semibold font-mono ${valueClass}`}>{value}</p>
+      {hint && <p className="text-[11px] text-muted mt-0.5 truncate">{hint}</p>}
+    </div>
+  );
+}

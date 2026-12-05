@@ -1,0 +1,450 @@
+// Opções binárias na Deriv (nova API: token pessoal + App ID → OTP → WebSocket).
+// Separate from the Solana side: the money stays in the owner's Deriv account and nothing here touches the ledger.
+// The robot only opens contracts while binary_settings.enabled is true; otherwise it just shows the connection and balance.
+// One contract at a time, fixed stake, daily trade/loss limits and a loss-streak pause (see binary-core.ts).
+
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { BinaryInfo } from "@gostock/core";
+import type { Analyst } from "./ai.ts";
+import { dayStats, entryBlock, features, payoutPct, saoPauloDayStart, type BinarySettings, type Candle } from "./binary-core.ts";
+
+type Log = (level: "info" | "warn" | "error", msg: string, extra?: Record<string, unknown>) => void;
+type Msg = Record<string, unknown> & { msg_type?: string; req_id?: number; error?: { code?: string; message?: string } };
+type SettingsRow = BinarySettings & { user_id: string };
+
+const API = "https://api.derivws.com";
+/** One AI decision every 3 min at most (the binary analyst has its own budget of 20 calls/hour). */
+const DECISION_EVERY_MS = 180_000;
+/** Pause after a contract settles before looking for the next entry. */
+const COOLDOWN_MS = 60_000;
+
+export class BinaryTrader {
+  info: BinaryInfo = {
+    state: "sem_credenciais",
+    enabled: false,
+    account_id: null,
+    account_type: null,
+    currency: null,
+    balance: null,
+    balance_at: null,
+    open: 0,
+    today: { trades: 0, wins: 0, losses: 0, profit: 0 },
+    paused: null,
+    last_decision: null,
+    last_error: null,
+    ai: null,
+  };
+
+  private ws: WebSocket | null = null;
+  private wsKey: string | null = null; // credentials + account type the socket was opened with
+  private reqId = 1;
+  private readonly pending = new Map<number, { resolve: (m: Msg) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
+  /** contract_id → binary_trades.id, for contracts being followed until they settle. */
+  private readonly watching = new Map<number, string>();
+  private ping: NodeJS.Timeout | null = null;
+  private lastDecisionAt = 0;
+  private lastSettledAt = 0;
+  private busy = false;
+  private connecting = false;
+  private aiReady = false;
+  private lastPauseAlert: string | null = null;
+
+  constructor(
+    private readonly db: SupabaseClient,
+    private readonly analyst: Analyst,
+    private readonly log: Log,
+  ) {}
+
+  /** Runs every 10 s: keep the connection matching the saved credentials, refresh the day, trade if allowed. */
+  async tick() {
+    const { data: row } = await this.db.from("binary_settings").select("*").order("updated_at", { ascending: false }).limit(1).maybeSingle();
+    const s = row ? this.toSettings(row) : null;
+    this.info.enabled = Boolean(s?.enabled);
+    const creds = await this.credentials();
+    if (!s || !creds) {
+      this.disconnect();
+      this.info.state = "sem_credenciais";
+      this.info.account_id = this.info.account_type = this.info.currency = null;
+      this.info.balance = null;
+      this.info.paused = null;
+      return;
+    }
+    const key = `${creds.appId}|${creds.token.slice(-6)}|${s.account_type}`;
+    if (this.wsKey !== key || !this.ws || this.ws.readyState > 1) {
+      if (!this.connecting) await this.connect(creds, s.account_type, key);
+    }
+    await this.refreshDay(s.user_id);
+    if (this.info.state !== "conectado") return;
+    await this.recoverOpen(s.user_id);
+    if (s.enabled) await this.maybeTrade(s);
+    else this.info.paused = null;
+  }
+
+  private toSettings(r: Record<string, unknown>): SettingsRow {
+    return {
+      user_id: String(r.user_id),
+      enabled: Boolean(r.enabled),
+      account_type: r.account_type === "demo" ? "demo" : "real",
+      symbol: String(r.symbol),
+      stake: Number(r.stake),
+      duration: Number(r.duration),
+      duration_unit: r.duration_unit === "t" ? "t" : "m",
+      max_trades_day: Number(r.max_trades_day),
+      daily_loss_limit: Number(r.daily_loss_limit),
+      max_consecutive_losses: Number(r.max_consecutive_losses),
+      min_confidence: Number(r.min_confidence),
+      min_payout_pct: Number(r.min_payout_pct),
+    };
+  }
+
+  private async credentials(): Promise<{ appId: string; token: string } | null> {
+    const { data } = await this.db.from("app_secrets").select("key,value").in("key", ["deriv_app_id", "deriv_pat"]);
+    const m = new Map((data ?? []).map((r) => [r.key as string, r.value as string]));
+    const appId = m.get("deriv_app_id");
+    const token = m.get("deriv_pat");
+    return appId && token ? { appId, token } : null;
+  }
+
+  // ---------- connection ----------
+
+  private async rest(path: string, creds: { appId: string; token: string }, method = "GET") {
+    const res = await fetch(`${API}${path}`, {
+      method,
+      headers: { authorization: `Bearer ${creds.token}`, "Deriv-App-ID": creds.appId, accept: "application/json" },
+      signal: AbortSignal.timeout(15_000),
+    });
+    const body = (await res.json().catch(() => ({}))) as { data?: unknown; errors?: { message?: string }[] };
+    if (!res.ok) throw new Error(`Deriv HTTP ${res.status}: ${body.errors?.[0]?.message ?? res.statusText}`);
+    return body.data;
+  }
+
+  private async connect(creds: { appId: string; token: string }, type: "real" | "demo", key: string) {
+    this.connecting = true;
+    this.disconnect();
+    this.info.state = "conectando";
+    try {
+      const accounts = (await this.rest("/trading/v1/options/accounts", creds)) as {
+        account_id: string;
+        account_type: string;
+        currency: string;
+        balance: number;
+        status: string;
+      }[];
+      const acc = (accounts ?? []).find((a) => a.account_type === type && a.status === "active");
+      if (!acc) throw new Error(type === "real" ? "nenhuma conta REAL de opções ativa na Deriv" : "nenhuma conta DEMO de opções na Deriv");
+      this.info.account_id = acc.account_id;
+      this.info.account_type = type;
+      this.info.currency = acc.currency;
+      this.info.balance = Number(acc.balance);
+      this.info.balance_at = new Date().toISOString();
+      const otp = (await this.rest(`/trading/v1/options/accounts/${encodeURIComponent(acc.account_id)}/otp`, creds, "POST")) as { url?: string };
+      if (!otp?.url) throw new Error("Deriv não devolveu o endereço de conexão");
+      await this.openSocket(otp.url);
+      this.wsKey = key;
+      this.info.state = "conectado";
+      this.info.last_error = null;
+      // Live balance (deposits show up on their own).
+      void this.send({ balance: 1, subscribe: 1 }).catch(() => {});
+      // Re-follow contracts that were open before a reconnect.
+      for (const cid of this.watching.keys()) void this.follow(cid).catch(() => {});
+      this.log("info", "deriv conectada", { account: acc.account_id, type });
+    } catch (e) {
+      this.info.state = "erro";
+      this.info.last_error = (e as Error).message.slice(0, 200);
+      this.disconnect();
+      this.log("warn", "deriv: falha na conexão", { error: this.info.last_error });
+    } finally {
+      this.connecting = false;
+    }
+  }
+
+  private openSocket(url: string): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const ws = new WebSocket(url);
+      const t = setTimeout(() => {
+        ws.close();
+        reject(new Error("tempo esgotado ao conectar na Deriv"));
+      }, 15_000);
+      ws.onopen = () => {
+        clearTimeout(t);
+        this.ws = ws;
+        this.ping = setInterval(() => void this.send({ ping: 1 }).catch(() => {}), 30_000);
+        resolve();
+      };
+      ws.onerror = () => {
+        clearTimeout(t);
+        reject(new Error("erro no WebSocket da Deriv"));
+      };
+      ws.onclose = () => {
+        if (this.ws === ws) {
+          this.ws = null;
+          this.wsKey = null;
+          if (this.info.state === "conectado") this.info.state = "conectando";
+        }
+        for (const [, p] of this.pending) p.reject(new Error("conexão com a Deriv caiu"));
+        this.pending.clear();
+      };
+      ws.onmessage = (ev) => {
+        let m: Msg;
+        try {
+          m = JSON.parse(String(ev.data)) as Msg;
+        } catch {
+          return;
+        }
+        this.onMessage(m);
+      };
+    });
+  }
+
+  private disconnect() {
+    if (this.ping) clearInterval(this.ping);
+    this.ping = null;
+    const ws = this.ws;
+    this.ws = null;
+    this.wsKey = null;
+    ws?.close();
+  }
+
+  private send(req: Record<string, unknown>, timeoutMs = 20_000): Promise<Msg> {
+    const ws = this.ws;
+    if (!ws || ws.readyState !== 1) return Promise.reject(new Error("sem conexão com a Deriv"));
+    const id = this.reqId++;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`Deriv não respondeu (${Object.keys(req)[0]})`));
+      }, timeoutMs);
+      this.pending.set(id, { resolve, reject, timer });
+      ws.send(JSON.stringify({ ...req, req_id: id }));
+    });
+  }
+
+  private onMessage(m: Msg) {
+    // Streams (balance, open contracts) keep sending after the first answer.
+    if (m.msg_type === "balance" && !m.error) {
+      const b = m.balance as { balance?: number; currency?: string } | undefined;
+      if (b && Number.isFinite(Number(b.balance))) {
+        this.info.balance = Number(b.balance);
+        if (b.currency) this.info.currency = b.currency;
+        this.info.balance_at = new Date().toISOString();
+      }
+    }
+    if (m.msg_type === "proposal_open_contract" && !m.error) void this.onContract(m.proposal_open_contract as Record<string, unknown>);
+    const p = m.req_id != null ? this.pending.get(m.req_id) : undefined;
+    if (!p) return;
+    this.pending.delete(m.req_id!);
+    clearTimeout(p.timer);
+    if (m.error) p.reject(new Error(`Deriv: ${m.error.message ?? m.error.code ?? "erro"}`));
+    else p.resolve(m);
+  }
+
+  // ---------- day state ----------
+
+  private async refreshDay(userId: string) {
+    const { data } = await this.db
+      .from("binary_trades")
+      .select("status,profit")
+      .eq("user_id", userId)
+      .gte("opened_at", saoPauloDayStart())
+      .order("opened_at", { ascending: true });
+    const d = dayStats((data ?? []) as { status: string; profit: number | null }[]);
+    this.info.today = { trades: d.trades, wins: d.wins, losses: d.losses, profit: d.profit };
+    const { count } = await this.db.from("binary_trades").select("id", { count: "exact", head: true }).eq("user_id", userId).eq("status", "open");
+    this.info.open = count ?? 0;
+    return d;
+  }
+
+  /** Contracts left open by a restart are followed again until they settle. */
+  private async recoverOpen(userId: string) {
+    const { data } = await this.db.from("binary_trades").select("id,contract_id,opened_at").eq("user_id", userId).eq("status", "open");
+    for (const r of data ?? []) {
+      const cid = Number(r.contract_id);
+      if (!r.contract_id) {
+        // Buy was interrupted before Deriv answered: unknown outcome, never left hanging as "open".
+        if (Date.now() - Date.parse(r.opened_at as string) > 120_000) {
+          await this.db.from("binary_trades").update({ status: "failed", error: "compra interrompida antes da confirmação; confira na Deriv", closed_at: new Date().toISOString() }).eq("id", r.id);
+        }
+        continue;
+      }
+      if (!this.watching.has(cid)) {
+        this.watching.set(cid, r.id as string);
+        void this.follow(cid).catch(() => {});
+      }
+    }
+  }
+
+  // ---------- trading ----------
+
+  private async maybeTrade(s: SettingsRow) {
+    if (this.busy) return;
+    const day = await this.refreshDay(s.user_id);
+    const block = entryBlock(s, day, this.info.open, this.info.balance);
+    if (block) {
+      this.info.paused = block;
+      // Notify once when a protective limit stops the robot for the day.
+      if (/limite|seguidas/.test(block) && this.lastPauseAlert !== `${saoPauloDayStart()}|${block}`) {
+        this.lastPauseAlert = `${saoPauloDayStart()}|${block}`;
+        await this.alert(s.user_id, "warning", "BINARY_PAUSED", "Binárias: robô em pausa", block, {});
+      }
+      return;
+    }
+    if (!this.aiReady) {
+      await this.analyst.init();
+      this.aiReady = true;
+    }
+    this.info.ai = this.analyst.enabled ? (this.analyst.failing ? "falhando" : "ativa") : (this.analyst.disabledReason ?? "indisponível");
+    if (!this.analyst.enabled) {
+      this.info.paused = `IA indisponível: ${this.info.ai}`;
+      return;
+    }
+    const now = Date.now();
+    if (now - this.lastSettledAt < COOLDOWN_MS) {
+      this.info.paused = "intervalo depois do último contrato";
+      return;
+    }
+    if (now - this.lastDecisionAt < DECISION_EVERY_MS) {
+      this.info.paused = null;
+      return;
+    }
+    this.busy = true;
+    this.lastDecisionAt = now;
+    this.info.paused = null;
+    try {
+      await this.decideAndBuy(s);
+    } catch (e) {
+      this.info.last_error = (e as Error).message.slice(0, 200);
+      this.log("warn", "binárias: falha na decisão/compra", { error: this.info.last_error });
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private async decideAndBuy(s: SettingsRow) {
+    const hist = await this.send({ ticks_history: s.symbol, end: "latest", count: 60, style: "candles", granularity: 60 });
+    const candles = ((hist.candles as Record<string, unknown>[]) ?? []).map(
+      (c): Candle => ({ epoch: Number(c.epoch), open: Number(c.open), high: Number(c.high), low: Number(c.low), close: Number(c.close) }),
+    );
+    if (candles.length < 30) throw new Error("histórico de velas insuficiente");
+    const f = features(candles);
+    const call = await this.analyst.binaryCall({
+      ativo: s.symbol,
+      duracao: `${s.duration} ${s.duration_unit === "m" ? "minuto(s)" : "tick(s)"}`,
+      indicadores_velas_1min: f,
+    });
+    if (!call) {
+      this.decision("IA não respondeu; sem entrada");
+      return;
+    }
+    if (call.direction === "NONE" || call.confidence < s.min_confidence) {
+      this.decision(`sem entrada (${call.direction === "NONE" ? "sem sinal" : `confiança ${call.confidence}% < ${s.min_confidence}%`}): ${call.reason}`);
+      return;
+    }
+    const prop = await this.send({
+      proposal: 1,
+      amount: s.stake,
+      basis: "stake",
+      contract_type: call.direction,
+      currency: this.info.currency ?? "USD",
+      duration: s.duration,
+      duration_unit: s.duration_unit,
+      underlying_symbol: s.symbol,
+    });
+    const p = prop.proposal as { id?: string; ask_price?: number; payout?: number } | undefined;
+    if (!p?.id || !p.payout) throw new Error("proposta inválida da Deriv");
+    const pp = payoutPct(s.stake, Number(p.payout));
+    if (pp < s.min_payout_pct) {
+      this.decision(`sem entrada: pagamento de ${pp.toFixed(0)}% abaixo do mínimo de ${s.min_payout_pct}%`);
+      return;
+    }
+    // Row first, so a crash mid-buy never leaves an untracked contract.
+    const { data: row, error } = await this.db
+      .from("binary_trades")
+      .insert({
+        user_id: s.user_id,
+        account_id: this.info.account_id,
+        account_type: s.account_type,
+        symbol: s.symbol,
+        direction: call.direction,
+        stake: s.stake,
+        payout: Number(p.payout),
+        duration: s.duration,
+        duration_unit: s.duration_unit,
+        confidence: call.confidence,
+        reason: call.reason,
+      })
+      .select("id")
+      .single();
+    if (error || !row) throw new Error(`binary_trades: ${error?.message}`);
+    let bought: { contract_id?: number; buy_price?: number; payout?: number };
+    try {
+      const r = await this.send({ buy: p.id, price: s.stake });
+      bought = r.buy as typeof bought;
+      if (!bought?.contract_id) throw new Error("Deriv não confirmou a compra");
+    } catch (e) {
+      await this.db.from("binary_trades").update({ status: "failed", error: (e as Error).message.slice(0, 200), closed_at: new Date().toISOString() }).eq("id", row.id);
+      throw e;
+    }
+    await this.db.from("binary_trades").update({ contract_id: bought.contract_id, stake: bought.buy_price ?? s.stake, payout: bought.payout ?? p.payout }).eq("id", row.id);
+    this.watching.set(bought.contract_id, row.id);
+    this.info.open = 1;
+    this.decision(`${call.direction === "CALL" ? "SOBE" : "DESCE"} com ${call.confidence}% de confiança: ${call.reason}`);
+    await this.alert(
+      s.user_id,
+      "info",
+      "BINARY_BUY",
+      `Binárias: entrou ${call.direction === "CALL" ? "SOBE ↑" : "DESCE ↓"}`,
+      `${s.symbol} · ${s.stake.toFixed(2)} ${this.info.currency ?? ""} por ${s.duration}${s.duration_unit} · paga ${Number(bought.payout ?? p.payout).toFixed(2)} se acertar`,
+      { contract_id: bought.contract_id },
+    );
+    this.log("info", "binárias: contrato comprado", { contract: bought.contract_id, direction: call.direction, stake: s.stake });
+    await this.follow(bought.contract_id);
+  }
+
+  private async follow(contractId: number) {
+    await this.send({ proposal_open_contract: 1, contract_id: contractId, subscribe: 1 });
+  }
+
+  private async onContract(c: Record<string, unknown> | undefined) {
+    if (!c) return;
+    const cid = Number(c.contract_id);
+    const rowId = this.watching.get(cid);
+    if (!rowId || Number(c.is_sold) !== 1) return;
+    this.watching.delete(cid);
+    const profit = Number(c.profit);
+    const status = c.status === "won" || c.status === "lost" || c.status === "sold" || c.status === "cancelled" ? (c.status as string) : profit >= 0 ? "won" : "lost";
+    const { data: updated } = await this.db
+      .from("binary_trades")
+      .update({
+        status,
+        profit: Number.isFinite(profit) ? profit : null,
+        entry_spot: c.entry_spot != null ? Number(c.entry_spot) : null,
+        exit_spot: c.exit_spot != null ? Number(c.exit_spot) : null,
+        closed_at: new Date(Number(c.sell_time ?? c.date_settlement ?? Date.now() / 1000) * 1000).toISOString(),
+      })
+      .eq("id", rowId)
+      .eq("status", "open")
+      .select("user_id,symbol,direction")
+      .maybeSingle();
+    this.lastSettledAt = Date.now();
+    this.info.open = Math.max(0, this.info.open - 1);
+    if (!updated) return; // already settled (duplicate stream message)
+    const won = profit > 0;
+    await this.alert(
+      updated.user_id as string,
+      won ? "success" : "warning",
+      won ? "BINARY_WIN" : "BINARY_LOSS",
+      won ? `Binárias: acertou +${profit.toFixed(2)}` : `Binárias: errou ${profit.toFixed(2)}`,
+      `${updated.symbol} · ${updated.direction === "CALL" ? "SOBE" : "DESCE"} · resultado ${profit >= 0 ? "+" : ""}${profit.toFixed(2)} ${this.info.currency ?? ""}`,
+      { contract_id: cid, realized_usd: profit },
+    );
+    this.log("info", "binárias: contrato encerrado", { contract: cid, status, profit });
+  }
+
+  private decision(text: string) {
+    this.info.last_decision = { at: new Date().toISOString(), text: text.slice(0, 300) };
+  }
+
+  private async alert(userId: string, level: string, type: string, title: string, body: string, data: Record<string, unknown>) {
+    await this.db.from("alerts").insert({ user_id: userId, level, type, title, body, data });
+  }
+}

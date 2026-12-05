@@ -15,8 +15,9 @@ import { Executor } from "./executor.ts";
 import { Source } from "./http.ts";
 import { Pusher } from "./push.ts";
 import { SmartMoney } from "./smartmoney.ts";
+import { BinaryTrader } from "./binary.ts";
 
-const VERSION = "0.8.0";
+const VERSION = "0.9.0";
 const WORKER_ID = process.env.WORKER_ID ?? "engine-1";
 const COMMAND_POLL_MS = 2_000;
 
@@ -56,6 +57,8 @@ if (titan) {
   smart.onCopyBuy = (e) => titan.copyBuy(e);
   smart.onCopySell = (e) => titan.copySell(e);
 }
+// Opções binárias (Deriv): own AI budget so it never competes with the Hunter; starts with the robot OFF.
+const binary = new BinaryTrader(supabase, new Analyst(process.env.OPENAI_API_KEY), (level, msg, extra) => log(level, msg, extra));
 const fxSource = new Source("fx", 2_000, 8_000);
 const fx: NonNullable<WorkerInfo["fx"]> = { usd_brl: null, sol_usd: null, at: null, source: "AwesomeAPI (USD-BRL) · Jupiter (SOL)" };
 let lastError: string | null = null;
@@ -102,6 +105,7 @@ async function beat(status: string) {
     protecting: (titan?.openPositions ?? 0) > 0,
     wallet: wallet.info(),
     smart: { ...smart.stats, copy: titan?.copyStats ?? null },
+    binary: binary.info,
     fx,
     last_error: lastError && Date.now() - lastErrorAt < 600_000 ? lastError : null,
     hunter: titan ? { ...titan.stats, ai_model: analyst.model, ai_status: !analyst.enabled ? analyst.disabledReason : analyst.stats.answered === 0 && analyst.stats.failed > 0 ? aiProblem(analyst.stats.lastError) : "ativo", ai_stats: analyst.stats } : undefined,
@@ -394,6 +398,8 @@ if (smart.stats.enabled) {
 } else {
   log("warn", "Smart Money desligado: precisa de SOLANA_RPC_URL dedicada");
 }
+// Opções binárias: connection/balance always (when credentials exist); trading only when switched on in the app.
+setTimeout(() => loop(() => binary.tick(), 10_000, "binary"), 20_000);
 // First status note 2 min after start (agents warmed up), then every 10 min.
 setTimeout(() => loop(statusNote, 600_000, "status.note"), 120_000);
 // While OpenAI keeps failing (e.g. no credits), re-test every 5 min so the app shows when it is back.

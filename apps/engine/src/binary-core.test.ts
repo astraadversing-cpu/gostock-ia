@@ -1,0 +1,64 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { dayStats, ema, entryBlock, features, payoutPct, rsi, saoPauloDayStart, type BinarySettings, type Candle } from "./binary-core.ts";
+
+const S: BinarySettings = {
+  enabled: true,
+  account_type: "real",
+  symbol: "R_100",
+  stake: 1,
+  duration: 5,
+  duration_unit: "m",
+  max_trades_day: 10,
+  daily_loss_limit: 5,
+  max_consecutive_losses: 3,
+  min_confidence: 65,
+  min_payout_pct: 80,
+};
+const DAY = { trades: 0, wins: 0, losses: 0, profit: 0, lossStreak: 0 };
+
+test("ema and rsi on simple series", () => {
+  assert.equal(ema([1, 2, 3], 3), 2);
+  assert.equal(ema([1, 2], 3), null);
+  const up = Array.from({ length: 30 }, (_, i) => 100 + i);
+  assert.equal(rsi(up), 100);
+  const flat = Array.from({ length: 30 }, () => 100);
+  assert.equal(rsi(flat), 50);
+});
+
+test("features summarize candles without inventing values", () => {
+  const candles: Candle[] = Array.from({ length: 40 }, (_, i) => ({ epoch: i * 60, open: 100 + i, high: 101.5 + i, low: 99.5 + i, close: 101 + i }));
+  const f = features(candles);
+  assert.equal(f.candles, 40);
+  assert.equal(f.last, 140);
+  assert.ok((f.ema9 ?? 0) > (f.ema21 ?? 0));
+  assert.equal(f.up_candles_last_8, 8);
+  assert.equal(features([]).last, null);
+});
+
+test("entry gates: off, open contract, balance, daily limits, loss streak", () => {
+  assert.equal(entryBlock(S, DAY, 0, 10), null);
+  assert.match(entryBlock({ ...S, enabled: false }, DAY, 0, 10)!, /desligado/);
+  assert.match(entryBlock(S, DAY, 1, 10)!, /aberto/);
+  assert.match(entryBlock(S, DAY, 0, 0.5)!, /saldo/);
+  assert.match(entryBlock(S, { ...DAY, trades: 10 }, 0, 10)!, /limite de 10/);
+  assert.match(entryBlock(S, { ...DAY, profit: -5 }, 0, 10)!, /perda do dia/);
+  assert.match(entryBlock(S, { ...DAY, lossStreak: 3 }, 0, 10)!, /seguidas/);
+});
+
+test("payout percent and day stats", () => {
+  assert.equal(Math.round(payoutPct(1, 1.85)), 85);
+  const d = dayStats([
+    { status: "won", profit: 0.85 },
+    { status: "lost", profit: -1 },
+    { status: "lost", profit: -1 },
+    { status: "failed", profit: null },
+    { status: "open", profit: null },
+  ]);
+  assert.deepEqual(d, { trades: 4, wins: 1, losses: 2, profit: -1.15, lossStreak: 2 });
+});
+
+test("São Paulo day starts at 03:00 UTC", () => {
+  assert.equal(saoPauloDayStart(new Date("2026-12-05T15:00:00Z")), "2026-12-05T03:00:00.000Z");
+  assert.equal(saoPauloDayStart(new Date("2026-12-05T02:00:00Z")), "2026-12-04T03:00:00.000Z");
+});

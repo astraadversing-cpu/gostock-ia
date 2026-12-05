@@ -152,6 +152,40 @@ export class Analyst {
     }
   }
 
+  /** Opções binárias: direction for a short Rise/Fall contract from candle numbers. NONE when there is no clear edge. */
+  async binaryCall(input: Record<string, unknown>): Promise<{ direction: "CALL" | "PUT" | "NONE"; confidence: number; reason: string } | null> {
+    try {
+      const text = await this.chat(
+        "Você é o analista de opções binárias da GoStock.IA. Recebe indicadores de velas de 1 minuto de um índice sintético da Deriv " +
+          "e decide se um contrato Sobe/Desce (CALL = preço termina acima da entrada, PUT = termina abaixo) com a duração informada tem vantagem real. " +
+          "O pagamento é menor que a aposta perdida, então só indique entrada quando houver sinal claro; na dúvida responda NONE. " +
+          "confidence é de 0 a 100. Use apenas os números fornecidos, não invente dados. reason em português, até 2 frases.",
+        JSON.stringify(input),
+        {
+          type: "object",
+          additionalProperties: false,
+          required: ["direction", "confidence", "reason"],
+          properties: {
+            direction: { type: "string", enum: ["CALL", "PUT", "NONE"] },
+            confidence: { type: "number" },
+            reason: { type: "string" },
+          },
+        },
+        25_000,
+      );
+      if (!text) return null;
+      const r = JSON.parse(text) as { direction: string; confidence: number; reason: string };
+      if (!["CALL", "PUT", "NONE"].includes(r.direction)) return null;
+      return {
+        direction: r.direction as "CALL" | "PUT" | "NONE",
+        confidence: Math.max(0, Math.min(100, Math.round(Number(r.confidence) || 0))),
+        reason: String(r.reason ?? "").slice(0, 300),
+      };
+    } catch {
+      return null;
+    }
+  }
+
   /** Short plain-language explanation of a closed trade, losses included. */
   async explainExit(input: Record<string, unknown>): Promise<string | null> {
     try {

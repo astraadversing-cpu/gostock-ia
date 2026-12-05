@@ -99,8 +99,28 @@ export interface WorkerInfo {
     leadersError?: string | null;
     copy?: { copied: number; skipped: number; lastSkip: string | null; lastLatencyMs: number | null } | null;
   };
+  /** Opções binárias na Deriv (sala separada; dinheiro fica na conta da Deriv). */
+  binary?: BinaryInfo;
   /** Reference prices for display. Null when the source is unavailable — never invented. */
   fx?: { usd_brl: number | null; sol_usd: number | null; at: string | null; source: string };
+}
+
+export interface BinaryInfo {
+  /** sem_credenciais: Deriv not connected yet · conectando · conectado · erro */
+  state: "sem_credenciais" | "conectando" | "conectado" | "erro";
+  enabled: boolean;
+  account_id: string | null;
+  account_type: "real" | "demo" | null;
+  currency: string | null;
+  balance: number | null;
+  balance_at: string | null;
+  open: number;
+  today: { trades: number; wins: number; losses: number; profit: number };
+  /** Why new entries are on hold while the robot is on (limits, AI down…). Null = free to trade. */
+  paused: string | null;
+  last_decision: { at: string; text: string } | null;
+  last_error: string | null;
+  ai: string | null;
 }
 
 export type EngineModule = "market" | "hunter" | "risk" | "execution" | "wallet" | "ai";
