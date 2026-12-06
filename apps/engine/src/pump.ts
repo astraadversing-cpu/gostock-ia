@@ -161,6 +161,7 @@ export class PumpRoom {
       cap_usd: pumpProfitCapUsd(this.usdBrl),
       blocked: this.blocked,
       ai: this.ai.enabled ? this.ai.model : this.ai.disabledReason,
+      ai_stats: this.ai.stats,
       thought: this.thought,
     };
   }

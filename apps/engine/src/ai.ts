@@ -120,7 +120,7 @@ export class Analyst {
             risks: { type: "array", items: { type: "string" } },
           },
         },
-        20_000,
+        35_000,
       );
       if (!text) return null;
       const a = JSON.parse(text) as Assessment;

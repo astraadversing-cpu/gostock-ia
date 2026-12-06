@@ -370,5 +370,6 @@ export interface PumpInfo {
   blocked: string | null;
   ai: string | null;
   /** Last thing the room's AI decided, in plain words. */
+  ai_stats?: { answered: number; failed: number; lastError: string | null; lastAnswerAt: string | null };
   thought: { at: string; text: string } | null;
 }
