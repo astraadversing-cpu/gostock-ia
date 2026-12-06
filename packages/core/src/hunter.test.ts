@@ -153,14 +153,14 @@ test("exit: initial stop, trailing, partials", () => {
   assert.equal(evaluateExit(pos({ peakValueUsd: 12.1, partials: 0 }), 10.1, token(), now, FAR).action, "exit");
 });
 
-test("exit: fixed R$ 10 net target sells everything at once", async () => {
+test("exit: fixed R$ 4 net target sells everything at once", async () => {
   const { brlTargetsUsd } = await import("./hunter.ts");
-  const t = brlTargetsUsd(5); // R$ 10 = US$ 2.00
-  assert.deepEqual(t, { floorUsd: 2, capUsd: 2 });
-  const d = evaluateExit(pos({ entryCostUsd: 10 }), 12.02, token(), now, t) as { action: string; reason: string };
+  const t = brlTargetsUsd(5); // R$ 4 = US$ 0.80
+  assert.deepEqual(t, { floorUsd: 0.8, capUsd: 0.8 });
+  const d = evaluateExit(pos({ entryCostUsd: 10 }), 10.82, token(), now, t) as { action: string; reason: string };
   assert.equal(d.action, "exit");
-  assert.match(d.reason, /^meta de R\$ 10 atingida/);
-  assert.equal(evaluateExit(pos({ entryCostUsd: 10, peakValueUsd: 11.9 }), 11.0, token(), now, t).action, "hold");
+  assert.match(d.reason, /^meta de R\$ 4 atingida/);
+  assert.equal(evaluateExit(pos({ entryCostUsd: 10, peakValueUsd: 10.79 }), 10.5, token(), now, t).action, "hold");
 });
 
 test("two-step variant (floor < cap): half at the floor, rest to the cap with a 10% trailing", async () => {
@@ -186,7 +186,7 @@ test("exit: modo relâmpago for unlocked LP (+10% net or 20 min)", () => {
 test("exit: copy trades follow the R$ 4 / R$ 10 rule, leave after 6 h, keep the protective exits", () => {
   const t = { floorUsd: 1, capUsd: 2 };
   assert.equal((evaluateExit(pos({ copied: true, entryCostUsd: 10, peakValueUsd: 11.1 }), 11.1, token(), now, t) as { action: string }).action, "partial");
-  assert.match((evaluateExit(pos({ copied: true, entryCostUsd: 10, peakValueUsd: 12.1 }), 12.1, token(), now, t) as { reason: string }).reason, /^cópia: meta de R\$ 10/);
+  assert.match((evaluateExit(pos({ copied: true, entryCostUsd: 10, peakValueUsd: 12.1 }), 12.1, token(), now, t) as { reason: string }).reason, /^cópia: meta de R\$ 4/);
   assert.equal(evaluateExit(pos({ copied: true, entryCostUsd: 10, peakValueUsd: 10.6 }), 10.5, token(), now, t).action, "hold");
   assert.match((evaluateExit(pos({ copied: true, entryCostUsd: 10, openedAt: iso(6 * 60 + 1) }), 10.5, token(), now, t) as { reason: string }).reason, /^cópia: tempo máximo de 6 h/);
   assert.equal(evaluateExit(pos({ copied: true }), 8.9, token(), now, t).action, "exit");

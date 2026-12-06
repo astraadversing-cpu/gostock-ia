@@ -102,17 +102,17 @@ test("plan: fixed R$ 4 target, about US$ 10 per trade, refused when the chance i
   assert.match(small.reason!, /^estudo ainda pequeno/);
 });
 
-test("R$ 10 in dollars follows the quote", () => {
-  assert.equal(pumpProfitTargetUsd(5), 2);
-  assert.equal(pumpProfitCapUsd(5), 2);
-  assert.equal(pumpProfitTargetUsd(null), 1.79);
+test("R$ 4 in dollars follows the quote", () => {
+  assert.equal(pumpProfitTargetUsd(5), 0.8);
+  assert.equal(pumpProfitCapUsd(5), 0.8);
+  assert.equal(pumpProfitTargetUsd(null), 0.71);
 });
 
-test("exits: sells everything at +R$ 10 net, stop −20%, 90 minutes", () => {
+test("exits: sells everything at the fixed target, stop −20%, 90 minutes", () => {
   const p = { costBasisUsd: 10, peakValueUsd: 10, realizedUsd: -0.01, openedAt: new Date(NOW - 10 * 60_000).toISOString() };
   const d = evaluatePumpExit(p, 12.05, NOW, 2, 2);
   assert.equal(d.action, "exit");
-  assert.match(d.reason ?? "", /^meta de R\$ 10/);
+  assert.match(d.reason ?? "", /^meta de R\$ 4/);
   assert.equal(evaluatePumpExit({ ...p, peakValueUsd: 11.9 }, 11.0, NOW, 2, 2).action, "hold");
   assert.match(evaluatePumpExit(p, 7.9, NOW, 2, 2).reason ?? "", /^stop/);
   assert.match(evaluatePumpExit({ ...p, openedAt: new Date(NOW - 91 * 60_000).toISOString() }, 10.3, NOW, 2, 2).reason ?? "", /^tempo máximo de 90 min/);

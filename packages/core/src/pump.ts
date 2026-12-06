@@ -48,10 +48,10 @@ export const PUMP_RULES = {
 
 /** Exits match the study: target first, stop −20%, 90 minutes. */
 export const PUMP_EXIT = {
-  /** Owner rule (dez/2026), both rooms: at +R$ 10 net sells everything at once. */
-  profitTargetBrl: 10,
-  profitCapBrl: 10,
-  profitTargetUsdFallback: 1.79,
+  /** Owner rule (dez/2026), both rooms: at +R$ 4 net sells everything at once. */
+  profitTargetBrl: 4,
+  profitCapBrl: 4,
+  profitTargetUsdFallback: 0.71,
   /** Network fee of the sell itself (measured ≈ US$ 0.0004; a margin for priority fees). */
   sellFeeUsd: 0.01,
   stopLoss: -0.2,
