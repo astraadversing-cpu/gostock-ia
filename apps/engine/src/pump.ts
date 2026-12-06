@@ -38,7 +38,8 @@ import { isNotMemecoin } from "./titan.ts";
 type Log = (level: "info" | "warn" | "error", msg: string, extra?: Record<string, unknown>) => void;
 
 const RUG = "https://api.rugcheck.xyz";
-const MAX_FINALISTS = 2;
+/** Setups looked at per cycle, best pool growth first (coins already vetoed are skipped quickly, so they no longer hide the others). */
+const MAX_FINALISTS = 6;
 const EMERGENCY_QUOTE_MISSES = 3;
 const MAX_EXIT_FAILURES = 5;
 const DUST_USD = 0.05;
