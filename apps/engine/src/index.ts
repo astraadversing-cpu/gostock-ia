@@ -65,7 +65,8 @@ if (earn) {
 }
 // Sala Pump: memecoins with a strongly growing pool, entered by probability; OWN wallet, ledger and AI budget; starts OFF.
 const pumpWallet = new WalletService(supabase, rpc, (level, msg, extra) => log(level, msg, extra), undefined, PUMP_BOOK);
-const pumpAnalyst = new Analyst(process.env.OPENAI_API_KEY);
+// Both rooms use this analyst (one shared analysis): 60 calls/hour, verdicts cached 10 min per coin.
+const pumpAnalyst = new Analyst(process.env.OPENAI_API_KEY, 60);
 const pump = jupiter ? new PumpRoom(supabase, jupiter, pumpAnalyst, pumpWallet, new Executor(jupiter, pumpWallet), (level, msg, extra) => log(level, msg, extra)) : null;
 // Main room = same analysis and exits as the Sala Pump, with its own wallet (owner rule, dez/2026).
 if (pump && titan) pump.mainRoom = titan.pumpStyleRoom();

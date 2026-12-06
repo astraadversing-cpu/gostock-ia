@@ -46,6 +46,8 @@ const DUST_USD = 0.05;
 const STUDY_EVERY_MS = 30 * 60_000;
 /** Round-trip cost assumed before the real Jupiter quote (then re-checked with the real one). */
 const ROUND_TRIP_GUESS = 0.03;
+/** An AI verdict on a coin is reused for 10 min. */
+const AI_CACHE_MS = 10 * 60_000;
 
 /** What a room plugs into the shared analysis (Sala Pump itself, or the main room with its own wallet). */
 export interface EntryRoom {
@@ -121,6 +123,8 @@ export class PumpRoom {
   private quoteMisses = new Map<string, number>();
   /** Recent sell values per open position (for the "oscillating too much" exit). */
   private samples = new Map<string, ValueSample[]>();
+  /** Last AI verdict per coin, shared by both rooms (the same coin is re-checked every 30 s). */
+  private aiCache = new Map<string, { at: number; view: NonNullable<Awaited<ReturnType<Analyst["assess"]>>> }>();
   private exitFailures = new Map<string, number>();
   private readonly sources = {
     rug: new Source("pump_rugcheck", 2_000, 8_000),
@@ -351,6 +355,7 @@ export class PumpRoom {
     let decision: "entered" | "rejected" | "vetoed" = "vetoed";
     let rt: Awaited<ReturnType<Jupiter["roundTrip"]>> | null = null;
     let aiView: Awaited<ReturnType<Analyst["assess"]>> = null;
+    let overBudget = false;
 
     const p = await room.portfolio();
     if (p.openMints.has(x.mint)) return `${sym}: já estou nela.`;
@@ -410,7 +415,11 @@ export class PumpRoom {
     const pl = plan?.plan ?? null;
     const target = pl?.targetUsd ?? maxTarget;
     if (!reasons.length && pl && rt) {
-      aiView = await this.ai.assess({
+      const cached = this.aiCache.get(x.mint);
+      if (cached && Date.now() - cached.at < AI_CACHE_MS) aiView = cached.view;
+      else {
+        overBudget = !this.ai.budgetOk();
+        aiView = overBudget ? null : await this.ai.assess({
         contexto: `${room.label}: memecoin com pool já crescendo forte. Plano: comprar US$ ${pl.sizeUsd.toFixed(2)} e vender tudo automaticamente ao lucrar +US$ ${target.toFixed(2)} (R$ ${PUMP_EXIT.profitCapBrl}) líquidos; stop -20%; no máximo 90 min. ` +
           "O estudo do histórico de 72 h (snapshots de 1 min) diz com que frequência setups iguais atingiram a alta necessária antes do stop. Seja cético: diga contra se os números parecerem pump artificial, distribuição ou exaustão.",
         token: x.symbol,
@@ -435,10 +444,12 @@ export class PumpRoom {
         estudo_amostras: pl.chance.n,
         estudo_moedas: pl.chance.mints,
       });
+        if (aiView) this.aiCache.set(x.mint, { at: Date.now(), view: aiView });
+      }
       if (!aiView) {
         // No answer is not a yes (P=NIS entered 40 s after a 78% "contra" because the next call returned nothing).
         decision = "rejected";
-        reasons.push("IA não respondeu (sem análise, sem entrada)");
+        reasons.push(overBudget ? "limite de consultas à IA nesta hora (sem análise, sem entrada; volta em minutos)" : "IA não respondeu (sem análise, sem entrada)");
       } else if (aiView.verdict === "contra" && aiView.confidence >= PUMP_RULES.aiVetoConfidence) {
         decision = "rejected";
         reasons.push(`IA contra (${Math.round(aiView.confidence * 100)}%): ${aiView.thesis.slice(0, 160)}`);

@@ -22,7 +22,10 @@ export class Analyst {
   /** Visible in the heartbeat: answers that came back usable, and the last failure reason. */
   stats = { answered: 0, failed: 0, lastError: null as string | null, lastAnswerAt: null as string | null };
 
-  constructor(private readonly apiKey: string | undefined) {
+  constructor(
+    private readonly apiKey: string | undefined,
+    private readonly maxCallsPerHour = MAX_CALLS_PER_HOUR,
+  ) {
     this.source = new Source("openai", 500, 12_000, apiKey ? { authorization: `Bearer ${apiKey}` } : {});
     if (!apiKey) this.disabledReason = "OPENAI_API_KEY ausente";
   }
@@ -55,10 +58,10 @@ export class Analyst {
     return this.stats.answered === 0 && this.stats.failed > 0;
   }
 
-  private budgetOk() {
+  budgetOk() {
     const hourAgo = Date.now() - 3_600_000;
     this.calls = this.calls.filter((t) => t > hourAgo);
-    return this.calls.length < MAX_CALLS_PER_HOUR;
+    return this.calls.length < this.maxCallsPerHour;
   }
 
   private async chat(system: string, user: string, schema: Record<string, unknown> | null, timeoutMs: number): Promise<string | null> {
