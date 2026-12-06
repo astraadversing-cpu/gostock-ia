@@ -12,6 +12,8 @@ import {
   PUMP_RULES,
   classifyPumpSetup,
   effectiveRisk,
+  unlockedLpAllowed,
+  UNLOCKED_LP,
   evaluatePumpExit,
   planPumpEntry,
   pumpProfitCapUsd,
@@ -262,6 +264,20 @@ export class PumpRoom {
     };
   }
 
+  /** A strong AI "contra" on this mint in either room since `sinceIso`. */
+  private async aiVetoedRecently(mint: string, sinceIso: string): Promise<boolean> {
+    const veto = (rows: { ai: unknown }[] | null) =>
+      (rows ?? []).some((r) => {
+        const a = r.ai as { verdict?: string; confidence?: number } | null;
+        return a?.verdict === "contra" && Number(a.confidence ?? 0) >= PUMP_RULES.aiVetoConfidence;
+      });
+    const [{ data: a }, { data: b }] = await Promise.all([
+      this.db.from("pump_candidates").select("ai").eq("mint", mint).gte("created_at", sinceIso).not("ai", "is", null),
+      this.db.from("opportunities").select("ai").eq("mint", mint).gte("created_at", sinceIso).not("ai", "is", null),
+    ]);
+    return veto(a) || veto(b);
+  }
+
   /** Mints held right now in either room: one coin at a time across both (owner rule, dez/2026). */
   private async heldAnywhere(): Promise<Set<string>> {
     const [{ data: a }, { data: b }] = await Promise.all([
@@ -347,9 +363,17 @@ export class PumpRoom {
       }
     }
     if (!reasons.length) {
-      if (!risk || risk === "unknown") reasons.push("RugCheck sem resposta (sem análise de golpe, sem entrada)");
-      else if (effectiveRisk(risk, flags).level === "danger") reasons.push(`RugCheck: risco crítico (${(flags ?? []).filter((f) => f.level === "danger").map((f) => f.name).slice(0, 2).join(", ")})`);
+      const eff = risk && risk !== "unknown" ? effectiveRisk(risk, flags) : null;
+      if (!eff) reasons.push("RugCheck sem resposta (sem análise de golpe, sem entrada)");
+      else if (eff.level === "danger") reasons.push(`RugCheck: risco crítico (${(flags ?? []).filter((f) => f.level === "danger").map((f) => f.name).slice(0, 2).join(", ")})`);
+      // P=NIS (dez/2026): pool of US$ 49k with unlocked liquidity was pulled 4 min after the buy. Unlocked LP only on
+      // big, older pools — the same rule the main room had (≥ US$ 100k and ≥ 24 h).
+      else if (eff.lpUnlocked && !unlockedLpAllowed({ liquidityUsd: x.l, pairAgeH: v.ageMin != null ? v.ageMin / 60 : null })) {
+        reasons.push(`liquidez destravada (o criador pode tirar o dinheiro da pool): só entro com pool ≥ US$ ${UNLOCKED_LP.minLiquidityUsd / 1000} mil e ≥ ${UNLOCKED_LP.minPairAgeH} h`);
+      }
     }
+    // A strong AI "contra" keeps the coin out of both rooms for the quarantine window (no retry until it says yes).
+    if (!reasons.length && (await this.aiVetoedRecently(x.mint, since))) reasons.push("a IA foi contra esta moeda há pouco (fica de fora por 2 h)");
 
     // 3) Real cost at that size, then the study again with the real cost.
     if (!reasons.length && plan?.plan) {
@@ -399,7 +423,11 @@ export class PumpRoom {
         estudo_amostras: pl.chance.n,
         estudo_moedas: pl.chance.mints,
       });
-      if (aiView && aiView.verdict === "contra" && aiView.confidence >= PUMP_RULES.aiVetoConfidence) {
+      if (!aiView) {
+        // No answer is not a yes (P=NIS entered 40 s after a 78% "contra" because the next call returned nothing).
+        decision = "rejected";
+        reasons.push("IA não respondeu (sem análise, sem entrada)");
+      } else if (aiView.verdict === "contra" && aiView.confidence >= PUMP_RULES.aiVetoConfidence) {
         decision = "rejected";
         reasons.push(`IA contra (${Math.round(aiView.confidence * 100)}%): ${aiView.thesis.slice(0, 160)}`);
       } else decision = "entered";
