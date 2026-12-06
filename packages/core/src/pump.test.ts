@@ -127,3 +127,18 @@ test("PQC case: account rent is not a loss, so the target triggers at the real a
   // peak seen on PQC: 6.7228 → net ≈ +0.64 ≥ 0.53 → first sale happens (before the fix it held at +0.526)
   assert.equal(evaluatePumpExit(p, 6.7228, NOW, 0.53, 0.53).action, "exit");
 });
+
+test("chop exit: zigzag takes any profit ≥ R$ 1; a clean climb or a small wobble does not", async () => {
+  const { choppiness } = await import("./pump.ts");
+  const at = (vals: number[]) => vals.map((v, i) => ({ t: NOW - (vals.length - 1 - i) * 5_000, v }));
+  const zig = choppiness(at([10, 10.5, 10.9, 10.3, 10.0, 10.6, 11.0, 10.4, 10.5]), NOW);
+  assert.equal(zig.choppy, true, JSON.stringify(zig));
+  assert.equal(choppiness(at([10, 10.2, 10.4, 10.6, 10.8, 11.0, 11.2]), NOW).choppy, false);
+  assert.equal(choppiness(at([10, 10.1, 10.0, 10.15, 10.05, 10.1, 10.0]), NOW).choppy, false);
+  const p = { costBasisUsd: 10, peakValueUsd: 11, realizedUsd: -0.01, openedAt: new Date(NOW - 10 * 60_000).toISOString() };
+  const d = evaluatePumpExit(p, 10.3, NOW, 0.7, 0.7, undefined, { ...zig, minNetUsd: 0.18 });
+  assert.equal(d.action, "exit");
+  assert.match(d.reason ?? "", /^moeda oscilando demais/);
+  // choppy but below R$ 1 net: keeps holding (the stop still protects)
+  assert.equal(evaluatePumpExit(p, 10.1, NOW, 0.7, 0.7, undefined, { ...zig, minNetUsd: 0.18 }).action, "hold");
+});

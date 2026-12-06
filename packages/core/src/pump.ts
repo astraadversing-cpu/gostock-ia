@@ -271,8 +271,58 @@ export function pumpProfitCapUsd(usdBrl: number | null, x = PUMP_EXIT): number {
   return Math.round((x.profitCapBrl / (usdBrl != null && usdBrl > 0 ? usdBrl : x.profitTargetBrl / x.profitTargetUsdFallback)) * 100) / 100;
 }
 
-/** `targetUsd` = R$ 5 floor, `capUsd` = R$ 10, both in dollars. */
-export function evaluatePumpExit(p: PumpOpen, valueUsd: number, now: number, targetUsd: number = PUMP_EXIT.profitTargetUsdFallback, capUsd: number = targetUsd * 2, x = PUMP_EXIT): PumpExit {
+/**
+ * Owner rule (dez/2026): when the coin swings up and down too much, take any profit of at least R$ 1 instead of
+ * waiting for the R$ 4 target. "Too much" = in the last 3 min the sell value moved 8%+ from low to high AND turned
+ * at least twice by 4%+ (a zigzag, not a clean climb).
+ */
+export const CHOP_EXIT = { windowMin: 3, minRangePct: 0.08, swingPct: 0.04, minSwings: 2, minSamples: 6, minNetBrl: 1 };
+
+export interface ValueSample {
+  t: number;
+  v: number;
+}
+
+/** Zigzag check on the recent sell values of a position. */
+export function choppiness(samples: ValueSample[], now: number, x = CHOP_EXIT): { choppy: boolean; rangePct: number; swings: number } {
+  const vals = samples.filter((s) => now - s.t <= x.windowMin * 60_000 && s.v > 0).map((s) => s.v);
+  if (vals.length < x.minSamples) return { choppy: false, rangePct: 0, swings: 0 };
+  const hi = Math.max(...vals);
+  const lo = Math.min(...vals);
+  const rangePct = (hi - lo) / lo;
+  // Zigzag: count reversals of at least swingPct (the first move is a direction, not a reversal).
+  let swings = 0;
+  let trend: 0 | 1 | -1 = 0;
+  let ext = vals[0]!;
+  let hi0 = vals[0]!;
+  let lo0 = vals[0]!;
+  for (const v of vals.slice(1)) {
+    if (trend === 0) {
+      hi0 = Math.max(hi0, v);
+      lo0 = Math.min(lo0, v);
+      if ((v - lo0) / lo0 >= x.swingPct) [trend, ext] = [1, v];
+      else if ((hi0 - v) / hi0 >= x.swingPct) [trend, ext] = [-1, v];
+    } else if (trend === 1) {
+      if (v > ext) ext = v;
+      else if ((ext - v) / ext >= x.swingPct) [swings, trend, ext] = [swings + 1, -1, v];
+    } else {
+      if (v < ext) ext = v;
+      else if ((v - ext) / ext >= x.swingPct) [swings, trend, ext] = [swings + 1, 1, v];
+    }
+  }
+  return { choppy: rangePct >= x.minRangePct && swings >= x.minSwings, rangePct, swings };
+}
+
+/** `targetUsd` = R$ 5 floor, `capUsd` = R$ 10, both in dollars. `chop` = choppiness of the recent sell values. */
+export function evaluatePumpExit(
+  p: PumpOpen,
+  valueUsd: number,
+  now: number,
+  targetUsd: number = PUMP_EXIT.profitTargetUsdFallback,
+  capUsd: number = targetUsd * 2,
+  x = PUMP_EXIT,
+  chop?: { choppy: boolean; rangePct: number; swings: number; minNetUsd: number } | null,
+): PumpExit {
   const basis = p.costBasisUsd;
   if (!(basis > 0)) return { action: "exit", reason: "posição sem custo registrado" };
   const ret = valueUsd / basis - 1;
@@ -281,6 +331,10 @@ export function evaluatePumpExit(p: PumpOpen, valueUsd: number, now: number, tar
   const d = brlTargetDecision({ netNow: netGain, valueUsd, peakValueUsd: p.peakValueUsd, basisUsd: basis, partials: p.partials ?? 0 }, { floorUsd: targetUsd, capUsd }, { ...BRL_TARGET, floorBrl: x.profitTargetBrl, capBrl: x.profitCapBrl, sellFeeUsd: x.sellFeeUsd });
   if (d?.kind === "exit") return { action: "exit", reason: d.reason };
   if (d?.kind === "partial") return { action: "partial", fraction: d.fraction, reason: d.reason };
+  if (chop?.choppy && netGain >= chop.minNetUsd) {
+    const brl = netGain * (x.profitCapBrl / capUsd);
+    return { action: "exit", reason: `moeda oscilando demais (${Math.round(chop.rangePct * 100)}% de sobe e desce em ${CHOP_EXIT.windowMin} min, ${chop.swings} viradas): garantindo o lucro de +US$ ${netGain.toFixed(2)} (≈ R$ ${brl.toFixed(2)})` };
+  }
   if (ret <= x.stopLoss) return { action: "exit", reason: `stop: ${pct(ret)}` };
   const ageMin = (now - Date.parse(p.openedAt)) / 60_000;
   if (ageMin >= x.maxHoldMin) return { action: "exit", reason: `tempo máximo de ${x.maxHoldMin} min (${pct(ret)})` };

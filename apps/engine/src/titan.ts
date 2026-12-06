@@ -26,6 +26,10 @@ import {
   type PortfolioState,
   type TokenState,
   PUMP_RULES,
+  PUMP_EXIT,
+  CHOP_EXIT,
+  choppiness,
+  type ValueSample,
   evaluatePumpExit,
   pumpProfitCapUsd,
   pumpProfitTargetUsd,
@@ -61,8 +65,9 @@ type RealMode = "assisted" | "autonomous";
 const PUMP_EXIT_STOP = -0.2;
 
 /** Sala Pump exits (R$ 10 target, stop −20%, 90 min) in the main room's decision shape. */
-function pumpStyleExit(o: OpenPosition, value: number, now: number, usdBrl: number | null): ReturnType<typeof evaluateExit> {
-  const d = evaluatePumpExit({ costBasisUsd: o.costBasisUsd, partials: 0, peakValueUsd: o.peakValueUsd, realizedUsd: o.realizedUsd ?? 0, openedAt: o.openedAt }, value, now, pumpProfitTargetUsd(usdBrl), pumpProfitCapUsd(usdBrl));
+function pumpStyleExit(o: OpenPosition, value: number, now: number, usdBrl: number | null, hist: ValueSample[]): ReturnType<typeof evaluateExit> {
+  const chop = { ...choppiness(hist, now), minNetUsd: pumpProfitCapUsd(usdBrl) * (CHOP_EXIT.minNetBrl / PUMP_EXIT.profitCapBrl) };
+  const d = evaluatePumpExit({ costBasisUsd: o.costBasisUsd, partials: 0, peakValueUsd: o.peakValueUsd, realizedUsd: o.realizedUsd ?? 0, openedAt: o.openedAt }, value, now, pumpProfitTargetUsd(usdBrl), pumpProfitCapUsd(usdBrl), PUMP_EXIT, chop);
   if (d.action === "hold") return { action: "hold", stopRet: PUMP_EXIT_STOP };
   if (d.action === "partial") return { action: "partial", fraction: d.fraction, reason: d.reason, stopRet: PUMP_EXIT_STOP };
   return { action: "exit", reason: d.reason, stopRet: PUMP_EXIT_STOP };
@@ -113,6 +118,8 @@ export class Titan {
   /** Consecutive manage() cycles without a Jupiter sell quote, per real position. */
   private quoteFailures = new Map<string, number>();
   private lastTracked = new Map<string, number>();
+  /** Recent sell values per open position (for the "oscillating too much" exit). */
+  private valueSamples = new Map<string, ValueSample[]>();
   /** Smart-money context (information only) and a direct price lookup for untracked tokens. */
   smartBuyers: ((minutes: number) => Promise<Map<string, number>>) | null = null;
   priceFallback: ((mints: string[]) => Promise<Map<string, number>>) | null = null;
@@ -724,7 +731,11 @@ export class Titan {
         lpUnlocked: Boolean(p.entry_lp_unlocked),
         copied: Boolean(p.copied_from),
       };
-      const d = isReal ? pumpStyleExit(open, value, now, this.usdBrl) : evaluateExit(open, value, t, now, brlTargetsUsd(this.usdBrl));
+      const hist = (this.valueSamples.get(p.id as string) ?? []).filter((x) => now - x.t <= 5 * 60_000);
+      hist.push({ t: now, v: value });
+      this.valueSamples.set(p.id as string, hist);
+      const d = isReal ? pumpStyleExit(open, value, now, this.usdBrl, hist) : evaluateExit(open, value, t, now, brlTargetsUsd(this.usdBrl));
+      if (d.action !== "hold") this.valueSamples.delete(p.id as string);
       await this.db
         .from("positions")
         .update({

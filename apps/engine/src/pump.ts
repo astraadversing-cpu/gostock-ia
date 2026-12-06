@@ -8,8 +8,11 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
+  CHOP_EXIT,
   PUMP_EXIT,
   PUMP_RULES,
+  choppiness,
+  type ValueSample,
   classifyPumpSetup,
   effectiveRisk,
   unlockedLpAllowed,
@@ -116,6 +119,8 @@ export class PumpRoom {
   private ownerId: string | null = null;
   private busy = new Set<string>();
   private quoteMisses = new Map<string, number>();
+  /** Recent sell values per open position (for the "oscillating too much" exit). */
+  private samples = new Map<string, ValueSample[]>();
   private exitFailures = new Map<string, number>();
   private readonly sources = {
     rug: new Source("pump_rugcheck", 2_000, 8_000),
@@ -577,13 +582,20 @@ export class PumpRoom {
       }
       const peak = Math.max(Number(p.peak_value_usd ?? 0), value);
       await this.db.from("pump_positions").update({ last_value_usd: value, peak_value_usd: peak, last_check_at: new Date().toISOString() }).eq("id", id);
+      const hist = (this.samples.get(id) ?? []).filter((x) => now - x.t <= 5 * 60_000);
+      hist.push({ t: now, v: value });
+      this.samples.set(id, hist);
+      const chop = { ...choppiness(hist, now), minNetUsd: pumpProfitCapUsd(this.usdBrl) * (CHOP_EXIT.minNetBrl / PUMP_EXIT.profitCapBrl) };
       const d = evaluatePumpExit(
         { costBasisUsd: Number(p.cost_basis_usd), partials: Number(p.partials ?? 0), peakValueUsd: peak, realizedUsd: Number(p.realized_pnl_usd ?? 0) + refundableRentUsd(p.fees_usd, p.rent_reclaimed_at), openedAt: p.opened_at as string },
         value,
         now,
         pumpProfitTargetUsd(this.usdBrl),
         pumpProfitCapUsd(this.usdBrl),
+        PUMP_EXIT,
+        chop,
       );
+      if (d.action !== "hold") this.samples.delete(id);
       if (d.action === "exit") await this.sell({ ...p, last_value_usd: value }, d.reason);
       else if (d.action === "partial") await this.sell({ ...p, last_value_usd: value }, d.reason, d.fraction);
     }
