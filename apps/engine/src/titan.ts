@@ -217,7 +217,12 @@ export class Titan {
         if (p.openPositions >= PUMP_RULES.maxOpen) return `${p.openPositions} posições abertas (máximo ${PUMP_RULES.maxOpen})`;
         if (p.availableUsd < PUMP_RULES.minTradeUsd) return `saldo livre abaixo de US$ ${PUMP_RULES.minTradeUsd}`;
         const startOfDay = p.equityUsd - p.realizedTodayUsd;
-        if (p.realizedTodayUsd < 0 && -p.realizedTodayUsd >= PUMP_RULES.dailyLossPct * startOfDay) return `perda do dia passou de ${Math.round(PUMP_RULES.dailyLossPct * 100)}% (volta amanhã)`;
+        if (p.realizedTodayUsd < 0 && -p.realizedTodayUsd >= PUMP_RULES.dailyLossPct * startOfDay) {
+          // The owner can release the daily-loss pause for the current day (app_config main_loss_guard_off_day = YYYY-MM-DD, BRT).
+          const { data: o } = await this.db.from("app_config").select("value").eq("key", "main_loss_guard_off_day").maybeSingle();
+          const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
+          if (o?.value !== today) return `perda do dia passou de ${Math.round(PUMP_RULES.dailyLossPct * 100)}% (volta amanhã)`;
+        }
         return null;
       },
       portfolio: async () => {
