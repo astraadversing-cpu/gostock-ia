@@ -219,7 +219,9 @@ export class PumpRoom {
         room.note("Sem estudo do histórico, não entro em nada. Tentando de novo em instantes.");
         continue;
       }
-      const block = await room.block();
+      // Owner rule (dez/2026): ONE coin at a time across both rooms; the next buy only after the sale.
+      const held = await this.heldAnywhere();
+      const block = held.size > 0 ? `já tem ${held.size === 1 ? "uma moeda aberta" : `${held.size} moedas abertas`} (uma por vez: a próxima só depois da venda)` : await room.block();
       if (room.key === "pump") this.blocked = block;
       if (block) {
         room.note(`Entradas em espera: ${block}. ${setups.length} moeda(s) com pool crescendo forte agora.`);
@@ -231,11 +233,16 @@ export class PumpRoom {
         continue;
       }
       let lastReason: string | null = null;
+      let bought = false;
       for (const s of setups.slice(0, MAX_FINALISTS)) {
         if (await room.block()) break;
         lastReason = await this.consider(room, s.x, s.v);
-        if (!lastReason) break;
+        if (!lastReason) {
+          bought = true;
+          break;
+        }
       }
+      if (bought) break; // the other room waits for this sale (one coin at a time)
       if (lastReason) room.note(lastReason);
     }
   }

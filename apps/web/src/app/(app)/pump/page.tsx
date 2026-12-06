@@ -180,7 +180,7 @@ export default async function PumpPage() {
             <li>Nada de moeda recém-lançada: só pares com {PUMP_RULES.minPairAgeMin} min ou mais e pool de US$ {PUMP_RULES.minPoolUsd / 1000} mil ou mais.</li>
             <li>Entra só com pool +{PUMP_RULES.groupB.pool * 100}% e preço +{PUMP_RULES.groupB.price * 100}% em 30 min (ou mais), perto da máxima e com mais compradores que vendedores.</li>
             <li>Meta fixa de +R$ {PUMP_EXIT.profitTargetBrl} líquidos por operação: só entra se o estudo der chance conservadora de {Math.round(PUMP_RULES.minProbLower * 100)}% ou mais de chegar lá antes do stop, com resultado esperado positivo (já descontando taxas e custo).</li>
-            <li>Tamanho: o valor com melhor resultado esperado entre partes do saldo e US$ 8–15 (com a meta de R$ 4, cerca de US$ 10 por operação); máximo {PUMP_RULES.maxOpen} posições.</li>
+            <li>Tamanho: o valor com melhor resultado esperado entre partes do saldo e US$ 8–15 (com a meta de R$ 4, cerca de US$ 10 por operação); uma moeda por vez somando as duas salas: a próxima compra só depois da venda.</li>
             <li>RugCheck sem risco crítico, custo de ida e volta até {PUMP_RULES.maxRoundTrip * 100}% e a IA não pode vetar.</li>
             <li>Saída: ao lucrar +R$ {PUMP_EXIT.profitCapBrl} vende tudo na hora e parte para outra; stop {PUMP_EXIT.stopLoss * 100}%; no máximo {PUMP_EXIT.maxHoldMin} min (igual ao estudo).</li>
             <li>Pausa no dia se perder {PUMP_RULES.dailyLossPct * 100}% e não recompra a mesma moeda por {PUMP_RULES.cooldownMin / 60} h.</li>

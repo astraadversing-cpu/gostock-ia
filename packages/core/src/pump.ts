@@ -32,7 +32,8 @@ export const PUMP_RULES = {
   minTargetUsd: 0.2,
   minTradeUsd: 5,
   maxTradeUsd: 60,
-  maxOpen: 3,
+  /** Owner rule (dez/2026): one coin at a time (across both rooms, enforced by the engine). */
+  maxOpen: 1,
   /** Real round trip (buy then sell back) above this is vetoed. */
   maxRoundTrip: 0.06,
   /** Network fee estimate per swap, used in the plan (priority fee included; account rent comes back on close). */
