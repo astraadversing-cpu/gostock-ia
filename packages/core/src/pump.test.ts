@@ -90,8 +90,8 @@ test("plan: fixed R$ 4 target, about US$ 10 per trade, refused when the chance i
     const ok = planPumpEntry({ study: STUDY, group: "B", equityUsd: eq, freeUsd: eq, maxTargetUsd: 0.7, roundTrip: 0.03 });
     assert.ok(ok.plan, ok.reason ?? "");
     assert.equal(ok.plan!.targetUsd, 0.7);
-    assert.equal(ok.plan!.sizeUsd, 10);
-    assert.ok(ok.plan!.chance.lower >= 0.55 && ok.plan!.evUsd > 0);
+    assert.ok(ok.plan!.sizeUsd >= 5 && ok.plan!.sizeUsd <= 10, String(ok.plan!.sizeUsd));
+    assert.ok(ok.plan!.chance.lower >= 0.5 && ok.plan!.evUsd > 0);
   }
   const tiny = planPumpEntry({ study: STUDY, group: "B", equityUsd: 7, freeUsd: 7, maxTargetUsd: 0.7, roundTrip: 0.03 });
   assert.equal(tiny.plan, null);

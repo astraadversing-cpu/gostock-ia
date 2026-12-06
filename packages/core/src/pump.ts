@@ -19,7 +19,7 @@ export const PUMP_RULES = {
   /** Still riding the move: no more than 8% below the 30-min high. */
   nearHigh: 0.92,
   /** Entry needs the conservative (lower-bound) chance of reaching the target first at or above this. */
-  minProbLower: 0.55,
+  minProbLower: 0.5,
   /** Study must have at least this many samples and distinct coins in the group. */
   minStudyN: 100,
   minStudyMints: 20,
