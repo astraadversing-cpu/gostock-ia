@@ -8,6 +8,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   PUMP_EXIT,
   PUMP_RULES,
+  EXIT_COOLDOWN,
+  inCooldown,
   classifyPumpSetup,
   effectiveRisk,
   unlockedLpAllowed,
