@@ -37,6 +37,9 @@ function live(over: Partial<LiveSetup> = {}): LiveSetup {
     p30: 0.001,
     l30: 64_000,
     hi30: 0.00122,
+    p5: 0.00115,
+    l5: 78_000,
+    hi5: 0.00121,
     ...over,
   };
 }
@@ -56,6 +59,15 @@ const STUDY: PumpStudy = {
 test("growing pool and price near the high → setup B; +30%/+20% → A", () => {
   assert.equal(classifyPumpSetup(live(), NOW).group, "B");
   assert.equal(classifyPumpSetup(live({ l: 90_000, l30: 60_000, p: 0.0013, p30: 0.001, hi30: 0.0013 }), NOW).group, "A");
+});
+
+test("early Group C requires short impulse and positive 30-minute context", () => {
+  const early = live({ p30: 0.00116, l30: 77_000, p5: 0.00115, l5: 78_000, hi5: 0.001205 });
+  const v = classifyPumpSetup(early, NOW);
+  assert.equal(v.group, "C");
+  assert.ok((v.priceGrowth5 ?? 0) >= PUMP_RULES.groupC.price5);
+  assert.ok((v.poolGrowth5 ?? 0) >= PUMP_RULES.groupC.pool5);
+  assert.equal(classifyPumpSetup(live({ p30: 0.00116, l30: 77_000, p5: null, l5: null, hi5: null }), NOW).group, null);
 });
 
 test("no setup: new coin, small pool, fell from the high, sellers, flat", () => {
