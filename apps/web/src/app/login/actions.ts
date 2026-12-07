@@ -22,23 +22,34 @@ export async function login(_prev: LoginState, form: FormData): Promise<LoginSta
   const password = String(form.get("password") ?? "");
   if (!email || !password || password.length > 256) return { error: GENERIC };
 
+  const startedAt = Date.now();
+  const mark = (stage: string) => console.info("[login-diagnostic]", stage, Date.now() - startedAt);
+  mark("begin");
   const supabase = await createSupabaseServer();
+  mark("supabase-client-ready");
   const { ip, ua } = await requestMeta();
+  mark("request-meta-ready");
 
-  const { data: allowed } = await supabase.rpc("login_guard", { p_ip: ip });
+  mark("login_guard:start");
+  const { data: allowed, error: guardError } = await supabase.rpc("login_guard", { p_ip: ip });
+  mark(guardError ? "login_guard:error" : "login_guard:done");
   if (allowed === false) {
     return { error: "Muitas tentativas. Aguarde 15 minutos." };
   }
 
   const fail = async (reason: string) => {
+    mark("record_auth_event_failed:start");
     await supabase.rpc("record_auth_event", { p_action: "auth.login_failed", p_ip: ip, p_ua: ua, p_details: { reason } });
+    mark("record_auth_event_failed:done");
     return { error: GENERIC };
   };
 
   if (email !== OWNER_EMAIL) return fail("email_not_owner");
 
   // First access: the owner account does not exist yet.
-  const { data: exists } = await supabase.rpc("owner_exists");
+  mark("owner_exists:start");
+  const { data: exists, error: ownerExistsError } = await supabase.rpc("owner_exists");
+  mark(ownerExistsError ? "owner_exists:error" : "owner_exists:done");
   if (exists === false) {
     const initial = process.env.OWNER_INITIAL_PASSWORD;
     if (!initial) return { error: "Acesso inicial não configurado: defina OWNER_INITIAL_PASSWORD na Vercel." };
@@ -59,11 +70,15 @@ export async function login(_prev: LoginState, form: FormData): Promise<LoginSta
     redirect("/mfa");
   }
 
+  mark("signInWithPassword:start");
   const { error } = await supabase.auth.signInWithPassword({ email, password });
+  mark(error ? "signInWithPassword:error" : "signInWithPassword:done");
   if (error) {
     if (/confirm/i.test(error.message)) return { error: "E-mail ainda não confirmado. Abra o link enviado para sua caixa de entrada." };
     return fail("bad_credentials");
   }
+  mark("record_auth_event_success:start");
   await supabase.rpc("record_auth_event", { p_action: "auth.login", p_ip: ip, p_ua: ua, p_details: {} });
+  mark("record_auth_event_success:done");
   redirect("/mfa");
 }
