@@ -5,6 +5,8 @@ import {
   evaluatePumpExit,
   hitChance,
   planPumpEntry,
+  planPumpEntryDynamic,
+  PUMP_RULES,
   pumpProfitCapUsd,
   pumpProfitTargetUsd,
   requiredMove,
@@ -100,6 +102,17 @@ test("plan: fixed R$ 4 target, about US$ 10 per trade, refused when the chance i
   assert.match(broke.reason!, /^saldo livre abaixo/);
   const small = planPumpEntry({ study: { ...STUDY, groups: [{ ...STUDY.groups[1]!, mints: 5 }] }, group: "B", equityUsd: 500, freeUsd: 500, maxTargetUsd: 0.7, roundTrip: 0.03 });
   assert.match(small.reason!, /^estudo ainda pequeno/);
+});
+
+test("Sala Pump dynamically selects a study-backed objective instead of a fixed BRL target", () => {
+  const result = planPumpEntryDynamic({ study: STUDY, group: "B", equityUsd: 30, freeUsd: 30, roundTrip: 0.03 });
+  assert.ok(result.plan, result.reason ?? "");
+  assert.ok(result.plan!.targetUsd >= 0.2);
+  assert.ok(result.plan!.chance.lower >= 0.5);
+  assert.ok(result.plan!.evUsd > 0);
+  assert.ok(STUDY.groups[1]!.r.includes(result.plan!.move));
+  const expected = Math.floor((result.plan!.sizeUsd * (result.plan!.move - 0.03) - 2 * PUMP_RULES.feeUsd) * 100) / 100;
+  assert.equal(result.plan!.targetUsd, expected);
 });
 
 test("R$ 4 in dollars follows the quote", () => {

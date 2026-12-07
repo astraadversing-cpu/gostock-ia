@@ -71,8 +71,7 @@ export function PumpToggle({ initial }: { initial: boolean }) {
       {!live && confirming ? (
         <div className="rounded-xl border border-[#f5a524]/40 bg-[#f5a524]/5 p-3 text-[12px] space-y-3">
           <p>
-            Memecoins da pump.fun são <b>altíssimo risco</b>: a maioria vai a zero em minutos e golpes são comuns. O robô usa só o saldo desta sala, até 20% por operação, no máximo 3
-            posições, e pausa no dia se perder 35%. Mesmo assim, pode perder o valor depositado aqui.
+            Memecoins da pump.fun são <b>altíssimo risco</b>: golpes e perdas rápidas são comuns. O robô usa só a carteira da Sala Pump, mantém uma posição por vez e liquida toda a sala ao atingir a próxima meta global ou uma queda de 20% desde o maior patrimônio registrado. Também mantém stop individual e limite de tempo. Mesmo assim, pode perder o valor depositado aqui.
           </p>
           <div className="flex gap-2">
             <button className="btn-primary flex-1" disabled={busy} onClick={() => apply(true)}>
