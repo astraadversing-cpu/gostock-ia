@@ -383,7 +383,7 @@ export class PumpRoom {
     const since = new Date(Date.now() - PUMP_RULES.cooldownMin * 60_000).toISOString();
     if (await room.recentlyTraded(x.mint, since)) reasons.push("já operada nas últimas 2 h (quarentena)");
 
-    // 1) Study: size and a profit target proportional to it (up to R$ 15) with a good conservative chance.
+    // 1) Study: the Sala Pump derives an objective from historical moves; the main room keeps its legacy target planner.
     let plan = reasons.length ? null : room.key === "pump"
       ? planPumpEntryDynamic({ study: this.study, group, equityUsd: p.equity, freeUsd: p.free, roundTrip: ROUND_TRIP_GUESS })
       : planPumpEntry({ study: this.study, group, equityUsd: p.equity, freeUsd: p.free, maxTargetUsd: maxTarget, roundTrip: ROUND_TRIP_GUESS });
