@@ -327,13 +327,13 @@ export class PumpRoom {
   private async entryBlock(): Promise<string | null> {
     const { data: s } = await this.db.from("settings").select("real_trading_unlocked").limit(1).maybeSingle();
     if (!s?.real_trading_unlocked) return "dinheiro real bloqueado na Carteira";
+    if (!this.wallet.ready) return "carteira da sala indisponível (chave mestra)";
+    if (this.wallet.reconciled !== true) return "conferindo a carteira da sala com a blockchain";
     const { data: guard, error: guardError } = await this.db.from("pump_equity_guard").select("halted,liquidation_reason,next_target_brl").eq("id", 1).maybeSingle();
     if (guardError || !guard || this.guardUnavailable) return "proteção de patrimônio ainda inicializando";
     if (this.usdBrl == null || this.usdBrl <= 0) return "cotação USD-BRL indisponível; proteção global aguardando preço confiável";
     if (guard.halted) return "proteção de patrimônio acionada: novas entradas suspensas após perda máxima";
     if (guard.liquidation_reason) return "liquidação global da Sala Pump em andamento";
-    if (!this.wallet.ready) return "carteira da sala indisponível (chave mestra)";
-    if (this.wallet.reconciled !== true) return "conferindo a carteira da sala com a blockchain";
     const l = await this.wallet.ledger();
     if ((l["available:SOL"] ?? 0) < PUMP_RULES.minSolForFees) return `deposite um pouco de SOL para as taxas (mínimo ${PUMP_RULES.minSolForFees} SOL)`;
     if ((l["available:SOL"] ?? 0) > 0 && (this.wallet.solUsd == null || this.wallet.solUsd <= 0)) return "cotação do SOL indisponível; proteção de patrimônio aguardando preço confiável";
