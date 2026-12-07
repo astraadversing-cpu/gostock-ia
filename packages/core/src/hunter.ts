@@ -300,17 +300,17 @@ export const COPY_MAX_HOLD_H = 6;
 export const COPY_TRAIL = 0.3;
 
 /**
- * Owner rule (dez/2026), both rooms, profit in REAIS net of fees: at +R$ 4 it sells EVERYTHING at once and moves on
+ * Owner rule (dez/2026), both rooms, profit in REAIS net of fees: at +R$ 3 it sells EVERYTHING at once and moves on
  * (R$ 10 was tried, but with the balances after the P=NIS rug no entry reached the 55% chance).
  * (floor = cap turns the two-step mode off; with floor < cap it would sell half at the floor and let the rest
- * run to the cap with a 10% trailing — the "half at R$ 4, rest to R$ 10" variant, kept in the code.)
+ * run to the cap with a 10% trailing — the "half at R$ 3, rest to R$ 10" variant, kept in the code.)
  */
-export const BRL_TARGET = { floorBrl: 4, capBrl: 4, firstSellFraction: 0.5, runnerTrail: 0.1, fallbackUsdBrl: 5.6, sellFeeUsd: 0.01 };
+export const BRL_TARGET = { floorBrl: 3, capBrl: 3, firstSellFraction: 0.5, runnerTrail: 0.1, fallbackUsdBrl: 5.6, sellFeeUsd: 0.01 };
 
 export type TargetDecision = { kind: "partial"; fraction: number; reason: string } | { kind: "exit"; reason: string } | null;
 
 /**
- * R$ 4 / R$ 10 rule. `netNow` = total net result of the trade so far (already sold part + what is left, fees out);
+ * R$ 3 / R$ 10 rule. `netNow` = total net result of the trade so far (already sold part + what is left, fees out);
  * `valueUsd`/`peakValueUsd`/`basisUsd` refer to what is still held; `partials` = sells already done.
  */
 export function brlTargetDecision(o: { netNow: number; valueUsd: number; peakValueUsd: number; basisUsd: number; partials: number }, x: UsdTargets, t = BRL_TARGET): TargetDecision {
@@ -343,7 +343,7 @@ export interface UsdTargets {
   capUsd: number;
 }
 
-/** R$ 4 / R$ 10 in dollars at the current quote (fallback quote when it is missing). */
+/** R$ 3 / R$ 10 in dollars at the current quote (fallback quote when it is missing). */
 export function brlTargetsUsd(usdBrl: number | null | undefined, t = BRL_TARGET): UsdTargets {
   const r = usdBrl != null && usdBrl > 0 ? usdBrl : t.fallbackUsdBrl;
   return { floorUsd: Math.round((t.floorBrl / r) * 100) / 100, capUsd: Math.round((t.capBrl / r) * 100) / 100 };
