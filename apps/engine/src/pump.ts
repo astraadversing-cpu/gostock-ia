@@ -45,6 +45,9 @@ const STUDY_EVERY_MS = 30 * 60_000;
 const ROUND_TRIP_GUESS = 0.03;
 /** An AI verdict on a coin is reused for 10 min. */
 const AI_CACHE_MS = 10 * 60_000;
+/** One-off exception requested for the currently held LAURA position. */
+const LAURA_SYMBOL = "LAURA";
+const LAURA_MIN_GROSS_EXIT_BRL = 100;
 
 
 /** Prioritize an established setup whose short-term price, volume and buyer flow are accelerating. */
@@ -278,7 +281,8 @@ export class PumpRoom {
       block: () => this.entryBlock(),
       portfolio: () => this.portfolio(),
       recentlyTraded: async (mint, since) => {
-        const { data } = await this.db.from("pump_positions").select("cost_usd,realized_pnl_usd,closed_at").eq("mint", mint).eq("status", "closed").gte("closed_at", since);
+        const { data } = await this.db.from("pump_positions").select("symbol,cost_usd,realized_pnl_usd,closed_at").eq("mint", mint).eq("status", "closed").gte("closed_at", since);
+        if ((data ?? []).some((r) => String(r.symbol ?? "").toUpperCase() === LAURA_SYMBOL)) return false;
         const now = Date.now();
         return (data ?? []).some((r) => r.closed_at && inCooldown(r.closed_at as string, Number(r.realized_pnl_usd ?? 0), Number(r.cost_usd ?? 0), now));
       },
@@ -698,14 +702,19 @@ export class PumpRoom {
           }
           this.blocked = "liquidação global em andamento; novas entradas bloqueadas";
           for (const p of rows) {
+            const isLaura = String(p.symbol ?? "").toUpperCase() === LAURA_SYMBOL;
+            // Keep LAURA open when a profit milestone is reached; global drawdown protection still applies.
+            if (guard.liquidation_reason === "milestone" && isLaura) continue;
             if (p.status === "open" || p.status === "exit_stuck") await this.sell(p, reason);
           }
-          const { data: remaining } = await this.db.from("pump_positions").select("id").in("status", ["open", "closing", "exit_stuck"]);
+          const { data: remaining } = await this.db.from("pump_positions").select("id,symbol,last_value_usd").in("status", ["open", "closing", "exit_stuck"]).neq("symbol", LAURA_SYMBOL);
           if (!remaining?.length) {
             const finalLedger = await this.wallet.ledger();
+            const lauraValueUsd = rows.filter((p) => String(p.symbol ?? "").toUpperCase() === LAURA_SYMBOL && (p.status === "open" || p.status === "exit_stuck"))
+              .reduce((sum, p) => sum + Number(marked.get(String(p.id)) ?? p.last_value_usd ?? 0), 0);
             const finalEquity = (finalLedger["available:USDC"] ?? 0) +
               (finalLedger["withdrawing:USDC"] ?? 0) +
-              ((finalLedger["available:SOL"] ?? 0) + (finalLedger["withdrawing:SOL"] ?? 0)) * solUsd;
+              ((finalLedger["available:SOL"] ?? 0) + (finalLedger["withdrawing:SOL"] ?? 0)) * solUsd + lauraValueUsd;
             const { error: completeError } = await this.db.rpc("pump_equity_guard_complete", {
               p_equity_usd: finalEquity,
               p_usd_brl: usdBrl,
@@ -769,7 +778,8 @@ export class PumpRoom {
       }
     }
 
-    // No fixed per-trade profit target in the Sala Pump. Keep the individual -20% stop and 90-minute time exit.
+    // LAURA has a one-off gross proceeds target of R$100; all other positions retain the normal Pump exits.
+    // Hard stop-loss and max-hold protections remain active for every token, including LAURA.
     for (const p of rows) {
       if (p.status !== "open") continue;
       const id = p.id as string;
@@ -782,6 +792,11 @@ export class PumpRoom {
       }
       const ret = value / basis - 1;
       const ageMin = (now - Date.parse(p.opened_at as string)) / 60_000;
+      const isLaura = String(p.symbol ?? "").toUpperCase() === LAURA_SYMBOL;
+      if (isLaura && usdBrl != null && usdBrl > 0 && value * usdBrl >= LAURA_MIN_GROSS_EXIT_BRL) {
+        await this.sell({ ...p, last_value_usd: value }, `LAURA: valor bruto estimado de venda atingiu R$ ${(value * usdBrl).toFixed(2)} (meta R$ ${LAURA_MIN_GROSS_EXIT_BRL.toFixed(2)})`);
+        continue;
+      }
       // Hard per-position loss cap in BRL. Include already-realized P&L/fees from this position,
       // convert using the live USD-BRL quote, and close the whole position on the next 5 s manage cycle.
       const netPnlUsd = value - basis + Number(p.realized_pnl_usd ?? 0);
