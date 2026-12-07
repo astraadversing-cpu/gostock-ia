@@ -50,6 +50,17 @@ const ROUND_TRIP_GUESS = 0.03;
 /** An AI verdict on a coin is reused for 10 min. */
 const AI_CACHE_MS = 10 * 60_000;
 
+
+/** Prioritize an established setup whose short-term price, volume and buyer flow are accelerating. */
+function pumpMomentumScore(x: LiveSetup, v: SetupView): number {
+  const changeM5 = Number(x.change_m5 ?? 0);
+  const volumeM5 = Math.max(0, Number(x.vol_m5 ?? 0));
+  const buyRatio = v.buyRatio ?? 0.5;
+  const poolGrowth = v.poolGrowth ?? 0;
+  return changeM5 * 0.5 + Math.min(Math.log10(1 + volumeM5), 5) * 2 +
+    (buyRatio - 0.5) * 20 + poolGrowth * 10;
+}
+
 /** What a room plugs into the shared analysis (Sala Pump itself, or the main room with its own wallet). */
 export interface EntryRoom {
   key: "pump" | "main";
@@ -214,7 +225,7 @@ export class PumpRoom {
     this.lastCycleAt = new Date().toISOString();
     const views = rows.map((x) => ({ x, v: classifyPumpSetup(x, now) })).filter(({ x }) => !isNotMemecoin(x.mint, x.symbol, x.p, this.wallet.solUsd));
     this.analyzed += views.length;
-    const setups = views.filter((s) => s.v.group).sort((a, b) => (b.v.poolGrowth ?? 0) - (a.v.poolGrowth ?? 0));
+    const setups = views.filter((s) => s.v.group).sort((a, b) => pumpMomentumScore(b.x, b.v) - pumpMomentumScore(a.x, a.v));
     this.setupsNow = setups.length;
 
     const rooms: EntryRoom[] = [];
@@ -571,7 +582,7 @@ export class PumpRoom {
     this.log("info", "sala pump: compra executada", { symbol: sym, spent, signature: fill.signature });
   }
 
-  /** Every 5 s, also with the robot off: protection of open positions never stops. */
+  /** Every 5 s, also with the robot off: exits are price/PnL based and never vetoed by RugCheck scam labels. */
   async manage() {
     const { data: positions } = await this.db.from("pump_positions").select("*").eq("status", "open");
     this.openCount = positions?.length ?? 0;

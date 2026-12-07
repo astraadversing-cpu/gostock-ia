@@ -9,8 +9,8 @@ import { BRL_TARGET, brlTargetDecision } from "./hunter.ts";
 export const PUMP_RULES = {
   /** Pool (liquidity) of at least this, now. */
   minPoolUsd: 30_000,
-  /** Pair at least this old: never a fresh launch. */
-  minPairAgeMin: 60,
+  /** Pair at least 15 minutes old; still requires liquidity, risk and momentum checks. */
+  minPairAgeMin: 15,
   /** Setup A: pool +30% and price +20% in 30 min. Setup B: pool +15% and price +10% in 30 min. */
   groupA: { pool: 0.3, price: 0.2 },
   groupB: { pool: 0.15, price: 0.1 },
@@ -49,10 +49,10 @@ export const PUMP_RULES = {
 
 /** Exits match the study: target first, stop −20%, 90 minutes. */
 export const PUMP_EXIT = {
-  /** Owner rule (dez/2026), both rooms: at +R$ 4 net sells everything at once. */
-  profitTargetBrl: 4,
-  profitCapBrl: 4,
-  profitTargetUsdFallback: 0.71,
+  /** Owner rule (dez/2026), both rooms: at +R$ 3 net sells everything at once. */
+  profitTargetBrl: 3,
+  profitCapBrl: 3,
+  profitTargetUsdFallback: 0.53,
   /** Network fee of the sell itself (measured ≈ US$ 0.0004; a margin for priority fees). */
   sellFeeUsd: 0.01,
   stopLoss: -0.2,
@@ -111,7 +111,8 @@ export function classifyPumpSetup(x: LiveSetup, now: number, r = PUMP_RULES): Se
   };
   if (v.poolGrowth == null || v.priceGrowth == null) v.reasons.push("sem 30 min de histórico");
   if ((l ?? 0) < r.minPoolUsd) v.reasons.push(`pool abaixo de US$ ${r.minPoolUsd / 1000} mil`);
-  if (v.ageMin != null && v.ageMin < r.minPairAgeMin) v.reasons.push("moeda nova demais");
+  if (v.ageMin == null) v.reasons.push("idade do par indisponível");
+  else if (v.ageMin < r.minPairAgeMin) v.reasons.push("moeda nova demais");
   if (v.fromHigh != null && v.fromHigh < r.nearHigh - 1) v.reasons.push("caiu da máxima de 30 min");
   if (bu < se) v.reasons.push("vendedores dominando");
   if (v.priceGrowth != null && v.priceGrowth > r.maxPriceRun30) v.reasons.push("alta vertical demais");
