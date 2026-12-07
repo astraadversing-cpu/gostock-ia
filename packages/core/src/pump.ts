@@ -257,7 +257,7 @@ export interface PumpOpen {
   costBasisUsd: number;
   /** Sells already done on this position (0 = none). */
   partials?: number;
-  /** Highest sell value seen (for the R$ 4 guarantee). */
+  /** Highest sell value seen (for the R$ 5 guarantee). */
   peakValueUsd: number;
   /** Already booked on the position (the buy's network fee comes in negative). */
   realizedUsd: number;
@@ -313,7 +313,7 @@ export function choppiness(samples: ValueSample[], now: number, x = CHOP_EXIT): 
   return { choppy: rangePct >= x.minRangePct && swings >= x.minSwings, rangePct, swings };
 }
 
-/** `targetUsd` = R$ 4 floor, `capUsd` = R$ 10, both in dollars. `chop` = choppiness of the recent sell values. */
+/** `targetUsd` = R$ 5 floor, `capUsd` = R$ 10, both in dollars. `chop` = choppiness of the recent sell values. */
 export function evaluatePumpExit(
   p: PumpOpen,
   valueUsd: number,
@@ -363,7 +363,7 @@ export interface PumpInfo {
   last_cycle_at: string | null;
   /** Study behind every entry. */
   study_at: string | null;
-  /** Profit target R$ 4 in dollars (guaranteed once reached); sells everything at cap_usd (R$ 10). */
+  /** Profit target R$ 5 in dollars (guaranteed once reached); sells everything at cap_usd (R$ 10). */
   target_usd: number;
   cap_usd?: number;
   /** Why new entries are on hold while the robot is on (null = free to trade). */
