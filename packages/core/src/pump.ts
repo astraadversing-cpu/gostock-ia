@@ -36,7 +36,7 @@ export const PUMP_RULES = {
   maxOpen: 1,
   /** Real round trip (buy then sell back) above this is vetoed. */
   maxRoundTrip: 0.06,
-  /** Network fee estimate per swap, used in the plan (priority fee included; account rent comes back on close). */
+  /** Network fee estimate per swap, used in the plan (priority fee included, account rent comes back on close). */
   feeUsd: 0.03,
   /** Below this equity the room makes one trade at a time with its free balance. */
   smallRoomUsd: 30,
@@ -49,8 +49,8 @@ export const PUMP_RULES = {
 
 /** Sala Pump exits: fixed BRL loss cap, then percentage backup stop and time limit. */
 export const PUMP_EXIT = {
-  /** Close the full position when net unrealized + realized P&L reaches -R$ 4. */
-  stopLossBrl: 4,
+  /** Close the full position when net unrealized + realized P&L reaches -R$ 7. */
+  stopLossBrl: 7,
   /** Owner rule (dez/2026), both rooms: at +R$ 3 net sells everything at once. */
   profitTargetBrl: 3,
   profitCapBrl: 3,
