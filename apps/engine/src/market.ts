@@ -105,8 +105,10 @@ export class MarketCollector {
       .eq("tracked", false)
       .gte("last_seen", new Date(nowMs - 2 * 3_600_000).toISOString())
       .or(`snapshot_at.is.null,snapshot_at.lt.${new Date(nowMs - 10 * 60_000).toISOString()}`)
-      .order("last_seen", { ascending: false })
-      .limit(90);
+      .order("volume_m5", { ascending: false, nullsFirst: false })
+      .order("volume_h1", { ascending: false, nullsFirst: false })
+      .order("liquidity_usd", { ascending: false, nullsFirst: false })
+      .limit(240);
 
     const trackedSet = new Map((tracked ?? []).map((t) => [t.mint as string, t.low_liq_since as string | null]));
     const mints = [...new Set([...trackedSet.keys(), ...pinned, ...(candidates ?? []).map((c) => c.mint as string)])];
