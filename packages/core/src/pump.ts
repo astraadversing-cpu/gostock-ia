@@ -49,10 +49,10 @@ export const PUMP_RULES = {
 
 /** Exits match the study: target first, stop −20%, 90 minutes. */
 export const PUMP_EXIT = {
-  /** Owner rule (dez/2026), both rooms: at +R$ 4 net sells everything at once. */
-  profitTargetBrl: 4,
-  profitCapBrl: 4,
-  profitTargetUsdFallback: 0.71,
+  /** Owner rule (dez/2026), both rooms: at +R$ 3 net sells everything at once. */
+  profitTargetBrl: 3,
+  profitCapBrl: 3,
+  profitTargetUsdFallback: 0.54,
   /** Network fee of the sell itself (measured ≈ US$ 0.0004; a margin for priority fees). */
   sellFeeUsd: 0.01,
   stopLoss: -0.2,
@@ -199,7 +199,7 @@ export interface EntryPlan {
 }
 
 /**
- * Sizes to try. With a small fixed target (R$ 4) a big size risks a lot on the stop for little gain, and a tiny
+ * Sizes to try. With a small fixed target (R$ 3) a big size risks a lot on the stop for little gain, and a tiny
  * one needs a big move: the planner tries shares of the balance plus a few fixed amounts and keeps the one with
  * the best expected result among those with a good chance.
  */
@@ -273,7 +273,7 @@ export function pumpProfitCapUsd(usdBrl: number | null, x = PUMP_EXIT): number {
 
 /**
  * Owner rule (dez/2026): when the coin swings up and down too much, take any profit of at least R$ 1 instead of
- * waiting for the R$ 4 target. "Too much" = in the last 3 min the sell value moved 8%+ from low to high AND turned
+ * waiting for the R$ 3 target. "Too much" = in the last 3 min the sell value moved 8%+ from low to high AND turned
  * at least twice by 4%+ (a zigzag, not a clean climb).
  */
 export const CHOP_EXIT = { windowMin: 3, minRangePct: 0.08, swingPct: 0.04, minSwings: 2, minSamples: 6, minNetBrl: 1 };
