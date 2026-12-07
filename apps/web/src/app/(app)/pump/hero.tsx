@@ -95,6 +95,7 @@ export function PumpHero() {
 export function PumpEngineStats() {
   const { data, now, online } = useStatus();
   const i = data?.heartbeat?.info?.pump;
+  const usdBrl = data?.heartbeat?.info?.fx?.usd_brl ?? null;
   const rows: [string, string][] = !i
     ? [["Motor", online ? "sala ainda não instalada no motor (publicando)" : "offline"]]
     : [
@@ -102,7 +103,7 @@ export function PumpEngineStats() {
         ["Novas entradas", !i.enabled ? "bloqueadas (robô desligado)" : i.blocked ? `em espera: ${i.blocked}` : "liberadas"],
         ["Moedas estudadas agora", `${i.watching} com pool · ${i.setups_now} com pool crescendo forte`],
         ["Estudo do histórico", i.study_at ? `atualizado ${timeAgo(i.study_at, now)} (72 h)` : "carregando…"],
-        ["Patrimônio monitorado", i.equity_guard?.equity_usd != null ? usd(i.equity_guard.equity_usd) : "aguardando cotação"],
+        ["Patrimônio monitorado", i.equity_guard?.equity_usd != null ? usdBrl != null ? `R$ ${(i.equity_guard.equity_usd * usdBrl).toFixed(2)}` : usd(i.equity_guard.equity_usd) : "aguardando cotação"],
         ["Maior patrimônio", i.equity_guard?.peak_equity_brl != null ? `R$ ${i.equity_guard.peak_equity_brl.toFixed(2)}` : "inicializando"],
         ["Próxima meta global", i.equity_guard?.next_target_brl != null ? `R$ ${i.equity_guard.next_target_brl.toFixed(2)}` : "calculando"],
         ["Proteção móvel", i.equity_guard?.halted ? "acionada · robô pausado" : i.equity_guard?.drawdown_trigger_brl != null ? `liquida em R$ ${i.equity_guard.drawdown_trigger_brl.toFixed(2)}` : "aguardando"],
