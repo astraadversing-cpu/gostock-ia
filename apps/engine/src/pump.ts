@@ -33,7 +33,7 @@ type Log = (level: "info" | "warn" | "error", msg: string, extra?: Record<string
 
 const RUG = "https://api.rugcheck.xyz";
 /** Setups looked at per cycle, best pool growth first (coins already vetoed are skipped quickly, so they no longer hide the others). */
-const MAX_FINALISTS = 6;
+const MAX_FINALISTS = 12;
 const EMERGENCY_QUOTE_MISSES = 3;
 const MAX_EXIT_FAILURES = 5;
 const DUST_USD = 0.05;
@@ -240,8 +240,9 @@ export class PumpRoom {
         room.note("Sem estudo do histórico, não entro em nada. Tentando de novo em instantes.");
         continue;
       }
-      // Owner rule (dez/2026): ONE coin at a time across both rooms; the next buy only after the sale.
-      const held = await this.heldAnywhere();
+      // Sala Pump has its own wallet, portfolio and maxOpen guard. A main-Hunter position must not
+      // freeze Sala Pump; the main room retains its cross-room one-position rule.
+      const held = room.key === "pump" ? new Set<string>() : await this.heldAnywhere();
       const block = held.size > 0 ? `já tem ${held.size === 1 ? "uma moeda aberta" : `${held.size} moedas abertas`} (uma por vez: a próxima só depois da venda)` : await room.block();
       if (room.key === "pump") this.blocked = block;
       if (block) {
@@ -379,7 +380,9 @@ export class PumpRoom {
 
     const p = await room.portfolio();
     if (p.openMints.has(x.mint)) return `${sym}: já estou nela.`;
-    if ((await this.heldAnywhere()).has(x.mint)) return `${sym}: a outra sala já está nela (uma moeda por vez).`;
+    // Avoid buying the exact same mint in both books, without letting unrelated Hunter positions
+    // block entries in Sala Pump.
+    if ((await this.heldAnywhere()).has(x.mint)) return `${sym}: a outra sala já está nela (mesmo ativo).`;
     const since = new Date(Date.now() - PUMP_RULES.cooldownMin * 60_000).toISOString();
     if (await room.recentlyTraded(x.mint, since)) reasons.push("já operada nas últimas 2 h (quarentena)");
 
