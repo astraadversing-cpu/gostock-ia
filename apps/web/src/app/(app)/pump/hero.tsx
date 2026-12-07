@@ -108,7 +108,7 @@ export function PumpEngineStats() {
         ["Proteção móvel", i.equity_guard?.halted ? "acionada · robô pausado" : i.equity_guard?.drawdown_trigger_brl != null ? `liquida em R$ ${i.equity_guard.drawdown_trigger_brl.toFixed(2)}` : "aguardando"],
         ["Saída por posição", "stop -20% · limite 90 min"],
         ["Entradas hoje", String(i.entered_today)],
-        ["Posições abertas", `${i.open} de 3`],
+        ["Posições abertas", `${i.open} de 1`],
         ["IA (OpenAI)", i.ai ?? "—"],
       ];
   return (
