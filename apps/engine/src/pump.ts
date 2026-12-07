@@ -1,9 +1,7 @@
 // Sala Pump v2 — AI robot for memecoins whose POOL is already growing hard, with its OWN wallet, ledger and
-// positions. Owner rule (dez/2026): no brand-new launches; ride an existing strong move, sell at US$ 3 (R$ 15)
-// net and go to the next one; enter only when the study of the recorded history gives a good probability.
-// The study (pump_study_stats) replays 72 h of 1-minute snapshots: for every past moment that looked like the
-// setup, did the price reach +X% before −20% within 90 min? The robot uses the conservative lower bound of that
-// rate, picks the smallest size that makes US$ 3 likely, then asks RugCheck, Jupiter and the AI analyst.
+// positions. Sala Pump uses its own wallet and ledger. It enters only when the historical study and risk checks
+// support the setup; exits are driven by total-wallet BRL milestones and a persistent 20% high-water drawdown guard.
+// The 72 h study still estimates per-entry objectives and probability, but those are not fixed take-profit orders.
 // The main Hunter wallet and books are never touched.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -134,6 +132,10 @@ export class PumpRoom {
   private exitFailures = new Map<string, number>();
   private guardNotice: string | null = null;
   private guardUnavailable = true;
+  private guardInfo: PumpInfo["equity_guard"] = {
+    equity_usd: null, peak_equity_usd: null, next_target_brl: null,
+    drawdown_trigger_brl: null, liquidation_reason: null, halted: false,
+  };
   private readonly sources = {
     rug: new Source("pump_rugcheck", 2_000, 8_000),
   };
@@ -166,6 +168,7 @@ export class PumpRoom {
       study_at: this.study?.at ?? null,
       target_usd: pumpProfitTargetUsd(this.usdBrl),
       cap_usd: pumpProfitCapUsd(this.usdBrl),
+      equity_guard: this.guardInfo,
       blocked: this.blocked,
       ai: this.ai.enabled ? this.ai.model : this.ai.disabledReason,
       ai_stats: this.ai.stats,
@@ -653,6 +656,14 @@ export class PumpRoom {
       } else {
         this.guardUnavailable = false;
         const guard = Array.isArray(guardRows) ? guardRows[0] : guardRows;
+        if (guard) this.guardInfo = {
+          equity_usd: equityUsd,
+          peak_equity_usd: Number(guard.peak_equity_usd),
+          next_target_brl: Number(guard.next_target_brl),
+          drawdown_trigger_brl: Number(guard.peak_equity_usd) * 0.8 * usdBrl,
+          liquidation_reason: guard.liquidation_reason ?? null,
+          halted: Boolean(guard.halted),
+        };
         if (guard?.halted) {
           this.blocked = "proteção de patrimônio acionada: perda máxima de 20%; Sala Pump pausada";
           this.think(this.blocked);
@@ -687,6 +698,16 @@ export class PumpRoom {
             });
             if (completeError) throw new Error(`concluir liquidação global: ${completeError.message}`);
             this.guardNotice = null;
+            this.guardInfo = {
+              equity_usd: finalEquity,
+              peak_equity_usd: Number(guard.peak_equity_usd),
+              next_target_brl: guard.liquidation_reason === "milestone"
+                ? (Math.floor(finalEquity * solUsd * usdBrl / 10) + 1) * 10
+                : Number(guard.next_target_brl),
+              drawdown_trigger_brl: Number(guard.peak_equity_usd) * 0.8 * usdBrl,
+              liquidation_reason: null,
+              halted: guard.liquidation_reason === "drawdown",
+            };
             if (guard.liquidation_reason === "drawdown") {
               this.blocked = "proteção de patrimônio acionada: perda máxima de 20%; Sala Pump pausada";
               this.think(this.blocked);
