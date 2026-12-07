@@ -133,7 +133,7 @@ export class PumpRoom {
   private guardNotice: string | null = null;
   private guardUnavailable = true;
   private guardInfo: PumpInfo["equity_guard"] = {
-    equity_usd: null, peak_equity_usd: null, next_target_brl: null,
+    equity_usd: null, peak_equity_usd: null, peak_equity_brl: null, next_target_brl: null,
     drawdown_trigger_brl: null, liquidation_reason: null, halted: false,
   };
   private readonly sources = {
@@ -667,8 +667,9 @@ export class PumpRoom {
         if (guard) this.guardInfo = {
           equity_usd: equityUsd,
           peak_equity_usd: Number(guard.peak_equity_usd),
+          peak_equity_brl: Number(guard.peak_equity_brl),
           next_target_brl: Number(guard.next_target_brl),
-          drawdown_trigger_brl: Number(guard.peak_equity_usd) * 0.8 * usdBrl,
+          drawdown_trigger_brl: Number(guard.peak_equity_brl) * 0.8,
           liquidation_reason: guard.liquidation_reason ?? null,
           halted: Boolean(guard.halted),
         };
@@ -710,10 +711,11 @@ export class PumpRoom {
             this.guardInfo = {
               equity_usd: finalEquity,
               peak_equity_usd: Number(guard.peak_equity_usd),
+              peak_equity_brl: Number(guard.peak_equity_brl),
               next_target_brl: guard.liquidation_reason === "milestone"
                 ? (Math.floor(finalEquity * solUsd * usdBrl / 10) + 1) * 10
                 : Number(guard.next_target_brl),
-              drawdown_trigger_brl: Number(guard.peak_equity_usd) * 0.8 * usdBrl,
+              drawdown_trigger_brl: Number(guard.peak_equity_brl) * 0.8,
               liquidation_reason: null,
               halted: guard.liquidation_reason === "drawdown",
             };
