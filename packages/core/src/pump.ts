@@ -47,8 +47,10 @@ export const PUMP_RULES = {
   cooldownMin: 120,
 } as const;
 
-/** Exits match the study: target first, stop −20%, 90 minutes. */
+/** Sala Pump exits: fixed BRL loss cap, then percentage backup stop and time limit. */
 export const PUMP_EXIT = {
+  /** Close the full position when net unrealized + realized P&L reaches -R$ 4. */
+  stopLossBrl: 4,
   /** Owner rule (dez/2026), both rooms: at +R$ 3 net sells everything at once. */
   profitTargetBrl: 3,
   profitCapBrl: 3,
