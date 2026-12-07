@@ -27,7 +27,7 @@ returns table (
   halted boolean
 )
 language plpgsql
-security definer
+security invoker
 set search_path = public
 as $$
 declare
@@ -74,7 +74,7 @@ create or replace function public.pump_equity_guard_complete(
 )
 returns void
 language plpgsql
-security definer
+security invoker
 set search_path = public
 as $$
 begin
