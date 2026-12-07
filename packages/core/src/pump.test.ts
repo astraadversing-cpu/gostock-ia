@@ -37,6 +37,11 @@ function live(over: Partial<LiveSetup> = {}): LiveSetup {
     p30: 0.001,
     l30: 64_000,
     hi30: 0.00122,
+    p1: 0.001195,
+    p5: 0.00115,
+    l5: 78_000,
+    hi5: 0.00121,
+    snapshot_at: new Date(NOW - 30_000).toISOString(),
     ...over,
   };
 }
@@ -58,6 +63,16 @@ test("growing pool and price near the high → setup B; +30%/+20% → A", () => 
   assert.equal(classifyPumpSetup(live({ l: 90_000, l30: 60_000, p: 0.0013, p30: 0.001, hi30: 0.0013 }), NOW).group, "A");
 });
 
+test("early Group C requires short impulse and positive 30-minute context", () => {
+  const early = live({ p30: 0.00116, l30: 77_000, p5: 0.00115, l5: 78_000, hi5: 0.001205 });
+  const v = classifyPumpSetup(early, NOW);
+  assert.equal(v.group, "C");
+  assert.ok((v.priceGrowth5 ?? 0) >= PUMP_RULES.groupC.price5);
+  assert.ok((v.poolGrowth5 ?? 0) >= PUMP_RULES.groupC.pool5);
+  assert.equal(classifyPumpSetup(live({ p30: 0.00116, l30: 77_000, p1: null, p5: null, l5: null, hi5: null }), NOW).group, null);
+  assert.equal(classifyPumpSetup(live({ p30: 0.00116, l30: 77_000, snapshot_at: new Date(NOW - 120_000).toISOString() }), NOW).group, null);
+});
+
 test("no setup: new coin, small pool, fell from the high, sellers, flat", () => {
   assert.ok(classifyPumpSetup(live({ pair_created_at: new Date(NOW - 20 * 60_000).toISOString() }), NOW).reasons.includes("moeda nova demais"));
   assert.ok(classifyPumpSetup(live({ l: 20_000, l30: 15_000 }), NOW).reasons.some((r) => r.startsWith("pool abaixo")));
@@ -65,7 +80,7 @@ test("no setup: new coin, small pool, fell from the high, sellers, flat", () => 
   assert.ok(classifyPumpSetup(live({ bu: 100, se: 200 }), NOW).reasons.includes("vendedores dominando"));
   const flat = classifyPumpSetup(live({ l30: 78_000, p30: 0.00118 }), NOW);
   assert.equal(flat.group, null);
-  assert.ok(flat.reasons[0]!.startsWith("pool e preço sem crescimento"));
+  assert.ok(flat.reasons[0]!.startsWith("sem aceleração inicial confirmada"));
   assert.ok(classifyPumpSetup(live({ p30: null }), NOW).reasons.includes("sem 30 min de histórico"));
 });
 

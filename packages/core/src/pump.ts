@@ -14,6 +14,9 @@ export const PUMP_RULES = {
   /** Setup A: pool +30% and price +20% in 30 min. Setup B: pool +15% and price +10% in 30 min. */
   groupA: { pool: 0.3, price: 0.2 },
   groupB: { pool: 0.15, price: 0.1 },
+  /** Early setup C: 5-minute impulse plus positive 30-minute context. */
+  groupC: { pool5: 0.02, price5: 0.03, pool30: 0.03, price30: 0.03 },
+  maxPriceRun5: 0.25,
   /** Price more than this above 30 min ago = parabolic, skipped. */
   maxPriceRun30: 3,
   /** Still riding the move: no more than 8% below the 30-min high. */
@@ -80,9 +83,15 @@ export interface LiveSetup {
   p30: number | null;
   l30: number | null;
   hi30: number | null;
+  p1?: number | null;
+  p5?: number | null;
+  l1?: number | null;
+  l5?: number | null;
+  hi5?: number | null;
+  snapshot_at?: string | null;
 }
 
-export type PumpGroup = "A" | "B";
+export type PumpGroup = "A" | "B" | "C";
 
 export interface SetupView {
   group: PumpGroup | null;
@@ -91,6 +100,10 @@ export interface SetupView {
   fromHigh: number | null;
   buyRatio: number | null;
   ageMin: number | null;
+  poolGrowth5: number | null;
+  priceGrowth5: number | null;
+  priceGrowth1: number | null;
+  fromHigh5: number | null;
   /** Why it is not a setup (empty when group is set). */
   reasons: string[];
 }
@@ -98,6 +111,7 @@ export interface SetupView {
 export function classifyPumpSetup(x: LiveSetup, now: number, r = PUMP_RULES): SetupView {
   const n = (v: unknown) => (v == null || !Number.isFinite(Number(v)) ? null : Number(v));
   const p = n(x.p), l = n(x.l), p30 = n(x.p30), l30 = n(x.l30), hi = n(x.hi30);
+  const p1 = n(x.p1), p5 = n(x.p5), l5 = n(x.l5), hi5 = n(x.hi5);
   const bu = n(x.bu) ?? 0, se = n(x.se) ?? 0;
   const created = x.pair_created_at ? Date.parse(x.pair_created_at) : NaN;
   const v: SetupView = {
@@ -107,6 +121,10 @@ export function classifyPumpSetup(x: LiveSetup, now: number, r = PUMP_RULES): Se
     fromHigh: p != null && hi ? p / hi - 1 : null,
     buyRatio: bu + se > 0 ? bu / (bu + se) : null,
     ageMin: Number.isFinite(created) ? (now - created) / 60_000 : null,
+    poolGrowth5: l != null && l5 ? l / l5 - 1 : null,
+    priceGrowth5: p != null && p5 ? p / p5 - 1 : null,
+    priceGrowth1: p != null && p1 ? p / p1 - 1 : null,
+    fromHigh5: p != null && hi5 ? p / hi5 - 1 : null,
     reasons: [],
   };
   if (v.poolGrowth == null || v.priceGrowth == null) v.reasons.push("sem 30 min de histórico");
@@ -116,10 +134,17 @@ export function classifyPumpSetup(x: LiveSetup, now: number, r = PUMP_RULES): Se
   if (v.fromHigh != null && v.fromHigh < r.nearHigh - 1) v.reasons.push("caiu da máxima de 30 min");
   if (bu < se) v.reasons.push("vendedores dominando");
   if (v.priceGrowth != null && v.priceGrowth > r.maxPriceRun30) v.reasons.push("alta vertical demais");
+  if (v.priceGrowth5 != null && v.priceGrowth5 > r.maxPriceRun5) v.reasons.push("impulso de 5 min excessivamente vertical");
   if (v.reasons.length) return v;
   if (v.poolGrowth! >= r.groupA.pool && v.priceGrowth! >= r.groupA.price) v.group = "A";
   else if (v.poolGrowth! >= r.groupB.pool && v.priceGrowth! >= r.groupB.price) v.group = "B";
-  else v.reasons.push("pool e preço sem crescimento forte em 30 min");
+  else if (v.poolGrowth! >= r.groupC.pool30 && v.priceGrowth! >= r.groupC.price30 &&
+    v.poolGrowth5 != null && v.poolGrowth5 >= r.groupC.pool5 &&
+    v.priceGrowth5 != null && v.priceGrowth5 >= r.groupC.price5 &&
+    v.priceGrowth1 != null && v.priceGrowth1 >= 0.002 &&
+    x.snapshot_at != null && Number.isFinite(Date.parse(x.snapshot_at)) && now - Date.parse(x.snapshot_at) >= 0 && now - Date.parse(x.snapshot_at) <= 90_000 &&
+    v.fromHigh5 != null && v.fromHigh5 >= -0.03) v.group = "C";
+  else v.reasons.push("sem aceleração inicial confirmada em 5 min nem expansão suficiente em 30 min");
   return v;
 }
 

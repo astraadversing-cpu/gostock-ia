@@ -1,0 +1,33 @@
+name: GoStock validation
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, feature/early-momentum-entry]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.0
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Typecheck all workspaces
+        run: pnpm typecheck
+      - name: Run tests
+        run: pnpm test
+      - name: Build trading engine
+        run: pnpm --filter @gostock/engine build
