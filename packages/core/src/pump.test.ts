@@ -6,6 +6,7 @@ import {
   hitChance,
   planPumpEntry,
   planPumpEntryDynamic,
+  PUMP_RULES,
   pumpProfitCapUsd,
   pumpProfitTargetUsd,
   requiredMove,
@@ -110,7 +111,7 @@ test("Sala Pump dynamically selects a study-backed objective instead of a fixed 
   assert.ok(result.plan!.chance.lower >= 0.5);
   assert.ok(result.plan!.evUsd > 0);
   assert.ok(STUDY.groups[1]!.r.includes(result.plan!.move));
-  const expected = Math.floor((result.plan!.sizeUsd * (result.plan!.move - 0.03) - 2 * 0.03) * 100) / 100;
+  const expected = Math.floor((result.plan!.sizeUsd * (result.plan!.move - 0.03) - 2 * PUMP_RULES.feeUsd) * 100) / 100;
   assert.equal(result.plan!.targetUsd, expected);
 });
 
