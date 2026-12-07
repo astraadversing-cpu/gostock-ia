@@ -248,6 +248,47 @@ export function planPumpEntry(
   return { plan: null, reason: `melhor chance ${Math.round(best.lower * 100)}% (lucro de US$ ${best.target.toFixed(2)} com US$ ${best.size.toFixed(2)}); mínimo ${Math.round(r.minProbLower * 100)}% com resultado esperado positivo` };
 }
 
+
+/**
+ * Sala Pump planner: choose the profit objective from the historical move distribution,
+ * maximizing estimated value subject to the conservative probability floor. The main room
+ * continues to use planPumpEntry and its existing rules.
+ */
+export function planPumpEntryDynamic(
+  o: { study: PumpStudy | null; group: PumpGroup; equityUsd: number; freeUsd: number; roundTrip: number },
+  r = PUMP_RULES,
+  x = PUMP_EXIT,
+): { plan: EntryPlan; reason: null } | { plan: null; reason: string } {
+  const g = o.study?.groups.find((s) => s.group === o.group);
+  if (!g || g.n < r.minStudyN || g.mints < r.minStudyMints) {
+    return { plan: null, reason: `estudo ainda pequeno para o grupo ${o.group}` };
+  }
+  if (o.freeUsd < r.minTradeUsd) return { plan: null, reason: `saldo livre abaixo de US$ ${r.minTradeUsd}` };
+  let chosen: EntryPlan | null = null;
+  let best: { lower: number; size: number; target: number } | null = null;
+  for (const size of pumpSizes(o.equityUsd, o.freeUsd, r)) {
+    const moves = [...new Set(g.r.map(Number).filter((v) => Number.isFinite(v) && v > 0))].sort((a, b) => a - b);
+    for (const move of moves) {
+      const target = Math.floor((size * (move - o.roundTrip) - 2 * r.feeUsd) * 100) / 100;
+      if (target < r.minTargetUsd) continue;
+      const chance = hitChance(o.study, o.group, move);
+      if (!chance) continue;
+      if (!best || chance.lower > best.lower) best = { lower: chance.lower, size, target };
+      const loss = size * -x.stopLoss + 2 * r.feeUsd;
+      const ev = chance.p * target - chance.stopFirst * loss -
+        Math.max(0, 1 - chance.p - chance.stopFirst) * 2 * r.feeUsd;
+      if (chance.lower >= r.minProbLower && ev > 0) {
+        if (!chosen || ev > chosen.evUsd || (ev === chosen.evUsd && target > chosen.targetUsd)) {
+          chosen = { sizeUsd: size, targetUsd: target, move, chance, evUsd: Math.round(ev * 100) / 100 };
+        }
+      }
+    }
+  }
+  if (chosen) return { plan: chosen, reason: null };
+  if (!best) return { plan: null, reason: "nenhuma meta positiva dentro do estudo com este saldo" };
+  return { plan: null, reason: `melhor chance ${Math.round(best.lower * 100)}% (meta estimada US$ ${best.target.toFixed(2)} com US$ ${best.size.toFixed(2)}); mínimo ${Math.round(r.minProbLower * 100)}% com resultado esperado positivo` };
+}
+
 // ------------------------------------------------------------------ exits
 /** Profit target in US$ from the R$ target at the current quote (fallback when the quote is missing). */
 export function pumpProfitTargetUsd(usdBrl: number | null, x = PUMP_EXIT): number {
