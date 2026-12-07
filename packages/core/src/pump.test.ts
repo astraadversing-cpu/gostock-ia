@@ -121,6 +121,12 @@ test("R$ 4 in dollars follows the quote", () => {
   assert.equal(pumpProfitTargetUsd(null), 0.71);
 });
 
+test("Sala Pump default loss limit is R$4; percentage stop remains as backup", () => {
+  assert.equal(PUMP_EXIT.stopLossBrl, 4);
+  assert.equal(PUMP_EXIT.stopLoss, -0.2);
+  assert.equal(PUMP_EXIT.maxHoldMin, 90);
+});
+
 test("exits: sells everything at the fixed target, stop −20%, 90 minutes", () => {
   const p = { costBasisUsd: 10, peakValueUsd: 10, realizedUsd: -0.01, openedAt: new Date(NOW - 10 * 60_000).toISOString() };
   const d = evaluatePumpExit(p, 12.05, NOW, 2, 2);
