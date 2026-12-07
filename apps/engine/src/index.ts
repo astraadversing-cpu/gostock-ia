@@ -21,6 +21,8 @@ import { Earn } from "./earn.ts";
 const VERSION = "1.0.0";
 const WORKER_ID = process.env.WORKER_ID ?? "engine-1";
 const COMMAND_POLL_MS = 2_000;
+// Emergency load-shedding: pause discovery/analytics, never custody or position exits.
+const PAUSE_MARKET_RESEARCH = process.env.PAUSE_MARKET_RESEARCH !== "false";
 
 function requireEnv(name: string): string {
   const v = process.env[name];
@@ -313,10 +315,14 @@ await beat("starting");
 loop(() => beat("running"), HEARTBEAT_INTERVAL_MS, "heartbeat");
 loop(processCommands, COMMAND_POLL_MS, "commands");
 // Stage 3: market data (public sources only, no trading)
-loop(() => market.discover(), 180_000, "market.discover");
-setTimeout(() => loop(() => market.snapshot(), 120_000, "market.snapshot"), 15_000);
-setTimeout(() => loop(() => market.checkRisk(), 120_000, "market.risk"), 30_000);
-loop(() => market.flushSourceStats([analyst.source, rpc.source, fxSource, ...market.copySources, ...(pump ? pump.sourceList : []), ...(smart.trackerSource ? [smart.trackerSource] : []), ...(jupiter ? [jupiter.source] : [])]), 120_000, "market.sources");
+if (!PAUSE_MARKET_RESEARCH) {
+  loop(() => market.discover(), 180_000, "market.discover");
+  setTimeout(() => loop(() => market.snapshot(), 120_000, "market.snapshot"), 15_000);
+  setTimeout(() => loop(() => market.checkRisk(), 120_000, "market.risk"), 30_000);
+  loop(() => market.flushSourceStats([analyst.source, rpc.source, fxSource, ...market.copySources, ...(pump ? pump.sourceList : []), ...(smart.trackerSource ? [smart.trackerSource] : []), ...(jupiter ? [jupiter.source] : [])]), 120_000, "market.sources");
+} else {
+  log("warn", "pesquisa de mercado pausada temporariamente para recuperar o banco; custódia e saídas permanecem ativas");
+}
 // Lock-screen notifications (Web Push) for every new alert
 const pusher = new Pusher(supabase, (level, msg, extra) => log(level, msg, extra));
 try {
@@ -422,14 +428,16 @@ if (titan && jupiter) {
 } else {
   log("warn", "JUPITER_API_KEY ausente: Hunter, paper e execução desligados");
 }
-setTimeout(() => loop(() => market.prune(), 3_600_000, "market.prune"), 120_000);
+if (!PAUSE_MARKET_RESEARCH) setTimeout(() => loop(() => market.prune(), 3_600_000, "market.prune"), 120_000);
 // Smart Money agent (needs the dedicated RPC): discovery, profiling, real-time watch.
-if (smart.stats.enabled) {
+if (smart.stats.enabled && !PAUSE_MARKET_RESEARCH) {
   setTimeout(() => loop(() => smart.refreshWatchList(), 600_000, "smart.watch"), 30_000);
   // Top traders to copy: checked hourly, refreshed from the leaderboard about once a day.
   setTimeout(() => loop(() => smart.importLeaders(), 3_600_000, "smart.leaders"), 15_000);
   setTimeout(() => loop(() => smart.discover(), 1_800_000, "smart.discover"), 180_000);
   setTimeout(() => loop(() => smart.profile(), 1_200_000, "smart.profile"), 420_000);
+} else if (smart.stats.enabled) {
+  log("warn", "pesquisa Smart Money pausada temporariamente para aliviar o banco");
 } else {
   log("warn", "Smart Money desligado: precisa de SOLANA_RPC_URL dedicada");
 }
@@ -440,12 +448,16 @@ if (pump) {
   await pumpAnalyst.init();
   await pump.recoverInterrupted().catch((e) => log("error", "sala pump: falha na recuperação de ordens", { error: (e as Error).message }));
   // Study first (72 h replay), then the hunt every 30 s on the monitored universe.
-  setTimeout(() => void pump.refreshStudy(true).catch((e) => log("warn", "sala pump: estudo inicial falhou", { error: (e as Error).message })), 40_000);
-  setTimeout(() => loop(() => pump.hunt(), 30_000, "pump.hunt"), 60_000);
+  if (!PAUSE_MARKET_RESEARCH) {
+    setTimeout(() => void pump.refreshStudy(true).catch((e) => log("warn", "sala pump: estudo inicial falhou", { error: (e as Error).message })), 40_000);
+    setTimeout(() => loop(() => pump.hunt(), 30_000, "pump.hunt"), 60_000);
+  } else {
+    log("warn", "novas entradas da Sala Pump e estudo histórico pausados; gerenciamento de posições e saídas continua ativo");
+  }
   // Every 5 s: refresh Sala Pump equity, enforce global BRL milestones / 20% drawdown, and apply per-position stop/time exits.
   loop(() => pump.manage(), 5_000, "pump.manage");
   setTimeout(() => loop(() => pump.convertSol(), 60_000, "pump.convert"), 90_000);
-  setTimeout(() => loop(() => pump.pruneHistory(), 3_600_000, "pump.prune"), 300_000);
+  if (!PAUSE_MARKET_RESEARCH) setTimeout(() => loop(() => pump.pruneHistory(), 3_600_000, "pump.prune"), 300_000);
 }
 // First status note 2 min after start (agents warmed up), then every 10 min.
 setTimeout(() => loop(statusNote, 600_000, "status.note"), 120_000);
