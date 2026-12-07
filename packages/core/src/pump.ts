@@ -405,9 +405,17 @@ export interface PumpInfo {
   last_cycle_at: string | null;
   /** Study behind every entry. */
   study_at: string | null;
-  /** Profit target R$ 5 in dollars (guaranteed once reached); sells everything at cap_usd (R$ 10). */
+  /** Legacy display fields retained for older clients; Sala Pump exits are equity-based. */
   target_usd: number;
   cap_usd?: number;
+  equity_guard?: {
+    equity_usd: number | null;
+    peak_equity_usd: number | null;
+    next_target_brl: number | null;
+    drawdown_trigger_brl: number | null;
+    liquidation_reason: string | null;
+    halted: boolean;
+  };
   /** Why new entries are on hold while the robot is on (null = free to trade). */
   blocked: string | null;
   ai: string | null;
