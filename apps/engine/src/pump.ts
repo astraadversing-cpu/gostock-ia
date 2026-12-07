@@ -51,8 +51,11 @@ function pumpMomentumScore(x: LiveSetup, v: SetupView): number {
   const volumeM5 = Math.max(0, Number(x.vol_m5 ?? 0));
   const buyRatio = v.buyRatio ?? 0.5;
   const poolGrowth = v.poolGrowth ?? 0;
-  return changeM5 * 0.5 + Math.min(Math.log10(1 + volumeM5), 5) * 2 +
-    (buyRatio - 0.5) * 20 + poolGrowth * 10;
+  const priceGrowth5 = v.priceGrowth5 ?? 0;
+  const priceGrowth1 = v.priceGrowth1 ?? 0;
+  const poolGrowth5 = v.poolGrowth5 ?? 0;
+  return changeM5 * 0.35 + Math.min(Math.log10(1 + volumeM5), 5) * 2 +
+    (buyRatio - 0.5) * 20 + poolGrowth * 5 + poolGrowth5 * 25 + priceGrowth5 * 35 + priceGrowth1 * 20;
 }
 
 /** What a room plugs into the shared analysis (Sala Pump itself, or the main room with its own wallet). */
@@ -277,7 +280,8 @@ export class PumpRoom {
       block: () => this.entryBlock(),
       portfolio: () => this.portfolio(),
       recentlyTraded: async (mint, since) => {
-        const { count } = await this.db.from("pump_positions").select("id", { count: "exact", head: true }).eq("mint", mint).gte("opened_at", since);
+        const { count, error } = await this.db.from("pump_positions").select("id", { count: "exact", head: true }).eq("mint", mint).gte("opened_at", since);
+        if (error) throw new Error(`não foi possível verificar quarentena da moeda: ${error.message}`);
         return (count ?? 0) > 0;
       },
       record: async (c) => {
@@ -309,11 +313,12 @@ export class PumpRoom {
 
   /** Mints held right now in either room: one coin at a time across both (owner rule, dez/2026). */
   private async heldAnywhere(): Promise<Set<string>> {
-    const [{ data: a }, { data: b }] = await Promise.all([
+    const [a, b] = await Promise.all([
       this.db.from("pump_positions").select("mint").in("status", ["open", "closing", "exit_stuck"]),
       this.db.from("positions").select("mint").neq("mode", "paper").in("status", ["open", "closing", "exit_stuck"]),
     ]);
-    return new Set([...(a ?? []), ...(b ?? [])].map((r) => r.mint as string));
+    if (a.error || b.error) throw new Error(`falha ao conferir posições abertas; novas entradas bloqueadas: ${a.error?.message ?? b.error?.message}`);
+    return new Set([...(a.data ?? []), ...(b.data ?? [])].map((r) => r.mint as string));
   }
 
   private rollDay() {
@@ -326,7 +331,8 @@ export class PumpRoom {
 
   /** Null when a new entry may happen; otherwise why not, in plain words. */
   private async entryBlock(): Promise<string | null> {
-    const { data: s } = await this.db.from("settings").select("real_trading_unlocked").limit(1).maybeSingle();
+    const { data: s, error: settingsError } = await this.db.from("settings").select("real_trading_unlocked").limit(1).maybeSingle();
+    if (settingsError) return `não foi possível validar a autorização de dinheiro real: ${settingsError.message}`;
     if (!s?.real_trading_unlocked) return "dinheiro real bloqueado na Carteira";
     if (!this.wallet.ready) return "carteira da sala indisponível (chave mestra)";
     if (this.wallet.reconciled !== true) return "conferindo a carteira da sala com a blockchain";
@@ -348,10 +354,13 @@ export class PumpRoom {
 
   private async portfolio(l?: Record<string, number>) {
     const led = l ?? (await this.wallet.ledger());
-    const [{ data: open }, { data: today }] = await Promise.all([
+    const [openResult, todayResult] = await Promise.all([
       this.db.from("pump_positions").select("mint,cost_basis_usd,last_value_usd").in("status", ["open", "closing", "exit_stuck"]),
       this.db.from("pump_orders").select("realized_pnl_usd").eq("side", "sell").eq("status", "finalized").gte("created_at", startOfDayBrt().toISOString()),
     ]);
+    if (openResult.error || todayResult.error) throw new Error(`falha ao reconciliar carteira/posições; novas entradas bloqueadas: ${openResult.error?.message ?? todayResult.error?.message}`);
+    const open = openResult.data;
+    const today = todayResult.data;
     const free = led["available:USDC"] ?? 0;
     const withdrawingUsdc = led["withdrawing:USDC"] ?? 0;
     const solValue = ((led["available:SOL"] ?? 0) + (led["withdrawing:SOL"] ?? 0)) * (this.wallet.solUsd ?? 0);
@@ -453,9 +462,12 @@ export class PumpRoom {
           "O estudo do histórico de 72 h (snapshots de 1 min) diz com que frequência setups iguais atingiram a alta necessária antes do stop. Seja cético: diga contra se os números parecerem pump artificial, distribuição ou exaustão.",
         token: x.symbol,
         nome: x.name,
-        grupo: group === "A" ? "pool +30% e preço +20% em 30 min" : "pool +15% e preço +10% em 30 min",
+        grupo: group === "A" ? "pool +30% e preço +20% em 30 min" : group === "B" ? "pool +15% e preço +10% em 30 min" : "Grupo C: pool +3% e preço +3% em 30 min, com impulso de preço +3% e pool +2% em 5 min e continuação positiva no último minuto",
         crescimento_pool_30m_pct: pct1(v.poolGrowth),
         alta_preco_30m_pct: pct1(v.priceGrowth),
+        crescimento_pool_5m_pct: pct1(v.poolGrowth5),
+        alta_preco_5m_pct: pct1(v.priceGrowth5),
+        alta_preco_1m_pct: pct1(v.priceGrowth1),
         distancia_da_maxima_30m_pct: pct1(v.fromHigh),
         proporcao_compras_5m: v.buyRatio != null ? Math.round(v.buyRatio * 100) / 100 : null,
         pool_usd: x.l,
