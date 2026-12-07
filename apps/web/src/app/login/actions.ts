@@ -32,9 +32,13 @@ export async function login(_prev: LoginState, form: FormData): Promise<LoginSta
   mark("request-meta-ready");
 
   mark("login_guard:start");
-  const { data: allowed, error: guardError } = await supabase
+  const guardRequest = supabase
     .rpc("login_guard", { p_ip: ip })
-    .abortSignal(AbortSignal.timeout(8000));
+    .abortSignal(AbortSignal.timeout(5000));
+  const guardTimeout = new Promise<{ data: null; error: Error }>((resolve) =>
+    setTimeout(() => resolve({ data: null, error: new Error("login_guard_timeout") }), 5500)
+  );
+  const { data: allowed, error: guardError } = await Promise.race([guardRequest, guardTimeout]);
   mark(guardError ? "login_guard:error" : "login_guard:done");
 
   // Fail closed: never authenticate when the rate-limit check could not be verified.
@@ -105,8 +109,16 @@ export async function login(_prev: LoginState, form: FormData): Promise<LoginSta
   }
 
   mark("signInWithPassword:start");
-  const { error } = await supabase.auth.signInWithPassword({ email, password });
+  const signInRequest = supabase.auth.signInWithPassword({ email, password });
+  const signInTimeout = new Promise<{ error: Error }>((resolve) =>
+    setTimeout(() => resolve({ error: new Error("auth_service_timeout") }), 10000)
+  );
+  const { error } = await Promise.race([signInRequest, signInTimeout]);
   mark(error ? "signInWithPassword:error" : "signInWithPassword:done");
+  if (error?.message === "auth_service_timeout") {
+    console.error("[login-diagnostic] auth_service_unavailable: timeout");
+    return { error: TEMPORARY };
+  }
   if (error) {
     if (/confirm/i.test(error.message)) return { error: "E-mail ainda não confirmado. Abra o link enviado para sua caixa de entrada." };
     return fail("bad_credentials");
