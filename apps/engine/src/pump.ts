@@ -383,8 +383,9 @@ export class PumpRoom {
     const p = await room.portfolio();
     if (p.openMints.has(x.mint)) return `${sym}: já estou nela.`;
     if ((await this.heldAnywhere()).has(x.mint)) return `${sym}: a outra sala já está nela (uma moeda por vez).`;
-    const since = new Date(Date.now() - PUMP_RULES.cooldownMin * 60_000).toISOString();
-    if (await room.recentlyTraded(x.mint, since)) reasons.push("já operada nas últimas 2 h (quarentena)");
+    const tradeSince = new Date(Date.now() - Math.max(EXIT_COOLDOWN.afterSevereLossH, EXIT_COOLDOWN.afterProfitH) * 3_600_000).toISOString();
+    if (await room.recentlyTraded(x.mint, tradeSince)) reasons.push("quarentena por resultado recente: perda alta (4 h) ou lucro (2 h)");
+    const aiSince = new Date(Date.now() - PUMP_RULES.cooldownMin * 60_000).toISOString();
 
     // 1) Study: the Sala Pump derives an objective from historical moves; the main room keeps its legacy target planner.
     let plan = reasons.length ? null : room.key === "pump"
