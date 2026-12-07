@@ -710,18 +710,22 @@ export class PumpRoom {
             this.guardNotice = null;
             this.guardInfo = {
               equity_usd: finalEquity,
-              peak_equity_usd: Number(guard.peak_equity_usd),
-              peak_equity_brl: Number(guard.peak_equity_brl),
+              peak_equity_usd: guard.liquidation_reason === "drawdown" ? finalEquity : Number(guard.peak_equity_usd),
+              peak_equity_brl: guard.liquidation_reason === "drawdown"
+                ? finalEquity * usdBrl
+                : Number(guard.peak_equity_brl),
               next_target_brl: guard.liquidation_reason === "milestone"
                 ? (Math.floor(finalEquity * solUsd * usdBrl / 10) + 1) * 10
                 : Number(guard.next_target_brl),
-              drawdown_trigger_brl: Number(guard.peak_equity_brl) * 0.8,
+              drawdown_trigger_brl: (guard.liquidation_reason === "drawdown"
+                ? finalEquity * usdBrl
+                : Number(guard.peak_equity_brl)) * 0.8,
               liquidation_reason: null,
-              halted: guard.liquidation_reason === "drawdown",
+              halted: false,
             };
             if (guard.liquidation_reason === "drawdown") {
-              this.blocked = "proteção de patrimônio acionada: perda máxima de 20%; Sala Pump pausada";
-              this.think(this.blocked);
+              this.blocked = null;
+              this.think("Proteção global concluída. Pico de referência reiniciado após a liquidação; Sala Pump retomará automaticamente.");
             } else {
               this.blocked = null;
               this.think(`Meta global concluída. Próxima meta: R$ ${(Math.floor(finalEquity * solUsd * usdBrl / 10) + 1) * 10}.`);
