@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useActionState, useState, useTransition } from "react";
 import { Power, X } from "lucide-react";
 import { useStatus } from "@/components/status-provider";
 import { closePumpPosition, requestPumpWithdrawal, setPumpEnabled, type ActionState } from "./actions";
