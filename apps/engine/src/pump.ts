@@ -254,7 +254,7 @@ export class PumpRoom {
       }
       if (!setups.length) {
         const close = views.filter((s) => (s.v.poolGrowth ?? 0) > 0.05 && (s.v.priceGrowth ?? 0) > 0.05).length;
-        room.note(`Estudei ${rows.length} moedas com pool: nenhuma com pool +15% e preço +10% em 30 min agora${close ? ` (${close} crescendo devagar)` : ""}. Sigo esperando a alta certa.`);
+        room.note(`Estudei ${rows.length} moedas: nenhuma com aceleração inicial confirmada ou expansão forte de 30 min agora${close ? ` (${close} com crescimento moderado)` : ""}. Sigo esperando confirmação.`);
         continue;
       }
       let lastReason: string | null = null;
@@ -505,7 +505,7 @@ export class PumpRoom {
       scorePct: pl ? Math.round(pl.chance.lower * 100) : null,
       decision,
       reasons: decision === "entered" ? [studyNote!] : reasons,
-      features: { group, pool_growth: v.poolGrowth, price_growth: v.priceGrowth, from_high: v.fromHigh, buy_ratio: v.buyRatio, pool_usd: x.l, mcap: x.mcap, rugcheck: risk, round_trip_cost: rt?.cost ?? null, plan: pl, target_usd: target },
+      features: { group, pool_growth: v.poolGrowth, price_growth: v.priceGrowth, pool_growth_5m: v.poolGrowth5, price_growth_5m: v.priceGrowth5, price_growth_1m: v.priceGrowth1, from_high: v.fromHigh, from_high_5m: v.fromHigh5, snapshot_at: x.snapshot_at ?? null, buy_ratio: v.buyRatio, pool_usd: x.l, mcap: x.mcap, rugcheck: risk, round_trip_cost: rt?.cost ?? null, plan: pl, target_usd: target },
       ai: aiView,
       sizeUsd: decision === "entered" && pl ? pl.sizeUsd : null,
       roundTripCost: rt?.cost ?? null,
