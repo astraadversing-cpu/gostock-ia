@@ -197,15 +197,21 @@ export const ENTRY_GATES = {
 };
 
 /**
- * Owner rule (dez/2026): after leaving a token the bot may not buy it again for a while,
- * longer after a loss (QI was re-bought 16 min after a losing exit).
+ * Owner rule (dez/2026): only a material net loss triggers a 4 h token quarantine.
+ * Small losses do not block a re-entry; profitable exits retain the 2 h cooldown.
  */
-export const EXIT_COOLDOWN = { afterLossH: 6, afterProfitH: 2 };
+export const EXIT_COOLDOWN = { severeLossPct: 20, afterSevereLossH: 4, afterProfitH: 2 };
 
-/** True while a token exited at `closedAt` with `realizedPnl` is still in quarantine. */
-export function inCooldown(closedAt: string, realizedPnl: number, now: number): boolean {
+/** True while a recently closed token is quarantined. Loss severity is net realized loss / original cost. */
+export function inCooldown(closedAt: string, realizedPnl: number, costBasisUsd: number, now: number): boolean {
   const ageH = (now - Date.parse(closedAt)) / 3_600_000;
-  return ageH < (realizedPnl < 0 ? EXIT_COOLDOWN.afterLossH : EXIT_COOLDOWN.afterProfitH);
+  if (!Number.isFinite(ageH) || ageH < 0) return false;
+  if (realizedPnl < 0) {
+    if (!Number.isFinite(costBasisUsd) || costBasisUsd <= 0) return false;
+    const lossPct = (-realizedPnl / costBasisUsd) * 100;
+    return lossPct >= EXIT_COOLDOWN.severeLossPct && ageH < EXIT_COOLDOWN.afterSevereLossH;
+  }
+  return ageH < EXIT_COOLDOWN.afterProfitH;
 }
 
 /** Vetoes that do not depend on a quote. Any veto blocks the entry. */
