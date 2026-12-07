@@ -78,7 +78,7 @@ test("no setup: new coin, small pool, fell from the high, sellers, flat", () => 
   assert.ok(classifyPumpSetup(live({ bu: 100, se: 200 }), NOW).reasons.includes("vendedores dominando"));
   const flat = classifyPumpSetup(live({ l30: 78_000, p30: 0.00118 }), NOW);
   assert.equal(flat.group, null);
-  assert.ok(flat.reasons[0]!.startsWith("pool e preço sem crescimento"));
+  assert.ok(flat.reasons[0]!.startsWith("sem aceleração inicial confirmada"));
   assert.ok(classifyPumpSetup(live({ p30: null }), NOW).reasons.includes("sem 30 min de histórico"));
 });
 
