@@ -101,6 +101,7 @@ export interface SetupView {
   ageMin: number | null;
   poolGrowth5: number | null;
   priceGrowth5: number | null;
+  priceGrowth1: number | null;
   fromHigh5: number | null;
   /** Why it is not a setup (empty when group is set). */
   reasons: string[];
@@ -109,7 +110,7 @@ export interface SetupView {
 export function classifyPumpSetup(x: LiveSetup, now: number, r = PUMP_RULES): SetupView {
   const n = (v: unknown) => (v == null || !Number.isFinite(Number(v)) ? null : Number(v));
   const p = n(x.p), l = n(x.l), p30 = n(x.p30), l30 = n(x.l30), hi = n(x.hi30);
-  const p5 = n(x.p5), l5 = n(x.l5), hi5 = n(x.hi5);
+  const p1 = n(x.p1), p5 = n(x.p5), l5 = n(x.l5), hi5 = n(x.hi5);
   const bu = n(x.bu) ?? 0, se = n(x.se) ?? 0;
   const created = x.pair_created_at ? Date.parse(x.pair_created_at) : NaN;
   const v: SetupView = {
@@ -121,6 +122,7 @@ export function classifyPumpSetup(x: LiveSetup, now: number, r = PUMP_RULES): Se
     ageMin: Number.isFinite(created) ? (now - created) / 60_000 : null,
     poolGrowth5: l != null && l5 ? l / l5 - 1 : null,
     priceGrowth5: p != null && p5 ? p / p5 - 1 : null,
+    priceGrowth1: p != null && p1 ? p / p1 - 1 : null,
     fromHigh5: p != null && hi5 ? p / hi5 - 1 : null,
     reasons: [],
   };
@@ -138,6 +140,7 @@ export function classifyPumpSetup(x: LiveSetup, now: number, r = PUMP_RULES): Se
   else if (v.poolGrowth! >= r.groupC.pool30 && v.priceGrowth! >= r.groupC.price30 &&
     v.poolGrowth5 != null && v.poolGrowth5 >= r.groupC.pool5 &&
     v.priceGrowth5 != null && v.priceGrowth5 >= r.groupC.price5 &&
+    v.priceGrowth1 != null && v.priceGrowth1 >= 0.002 &&
     v.fromHigh5 != null && v.fromHigh5 >= -0.03) v.group = "C";
   else v.reasons.push("sem aceleração inicial confirmada em 5 min nem expansão suficiente em 30 min");
   return v;
