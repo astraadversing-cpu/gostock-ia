@@ -51,7 +51,7 @@ const MAX_QUOTED_PER_CYCLE = 3;
 /** Hard cap per real trade in this phase, regardless of settings. */
 export const REAL_MAX_TRADE_USD = 10;
 /** SOL kept available for network fees; below it no new real entries. */
-const MIN_SOL_FOR_FEES = 0.015;
+const MIN_SOL_FOR_FEES = 0.008;
 const APPROVAL_WINDOW_MS = 90_000;
 const MAX_EXIT_FAILURES = 5;
 /** manage() cycles in a row without a sell quote before an emergency exit is attempted anyway. */
