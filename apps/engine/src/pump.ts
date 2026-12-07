@@ -352,12 +352,13 @@ export class PumpRoom {
       this.db.from("pump_orders").select("realized_pnl_usd").eq("side", "sell").eq("status", "finalized").gte("created_at", startOfDayBrt().toISOString()),
     ]);
     const free = led["available:USDC"] ?? 0;
-    const solValue = (led["available:SOL"] ?? 0) * (this.wallet.solUsd ?? 0);
+    const withdrawingUsdc = led["withdrawing:USDC"] ?? 0;
+    const solValue = ((led["available:SOL"] ?? 0) + (led["withdrawing:SOL"] ?? 0)) * (this.wallet.solUsd ?? 0);
     const openValue = (open ?? []).reduce((a, r) => a + Number(r.last_value_usd ?? r.cost_basis_usd ?? 0), 0);
     this.openCount = open?.length ?? 0;
     return {
       free,
-      equity: free + solValue + openValue,
+      equity: free + withdrawingUsdc + solValue + openValue,
       open: open?.length ?? 0,
       openMints: new Set((open ?? []).map((r) => r.mint as string)),
       realizedToday: (today ?? []).reduce((a, r) => a + Number(r.realized_pnl_usd ?? 0), 0),
@@ -614,7 +615,9 @@ export class PumpRoom {
 
     const ledger = await this.wallet.ledger();
     const freeUsdc = ledger["available:USDC"] ?? 0;
+    const withdrawingUsdc = ledger["withdrawing:USDC"] ?? 0;
     const freeSol = ledger["available:SOL"] ?? 0;
+    const withdrawingSol = ledger["withdrawing:SOL"] ?? 0;
     const solUsd = this.wallet.solUsd;
     const usdBrl = this.usdBrl;
     let openValueUsd = 0;
@@ -643,7 +646,7 @@ export class PumpRoom {
 
     // Do not move the high-water mark using stale marks or missing FX. Entries remain blocked by entryBlock().
     if (quotesComplete && this.wallet.reconciled === true && usdBrl != null && usdBrl > 0 && solUsd != null && solUsd > 0) {
-      const equityUsd = freeUsdc + freeSol * solUsd + openValueUsd;
+      const equityUsd = freeUsdc + withdrawingUsdc + (freeSol + withdrawingSol) * solUsd + openValueUsd;
       const { data: guardRows, error: guardError } = await this.db.rpc("pump_equity_guard_update", {
         p_user: await this.owner(),
         p_equity_usd: equityUsd,
@@ -696,7 +699,8 @@ export class PumpRoom {
           if (!remaining?.length) {
             const finalLedger = await this.wallet.ledger();
             const finalEquity = (finalLedger["available:USDC"] ?? 0) +
-              (finalLedger["available:SOL"] ?? 0) * solUsd;
+              (finalLedger["withdrawing:USDC"] ?? 0) +
+              ((finalLedger["available:SOL"] ?? 0) + (finalLedger["withdrawing:SOL"] ?? 0)) * solUsd;
             const { error: completeError } = await this.db.rpc("pump_equity_guard_complete", {
               p_equity_usd: finalEquity,
               p_usd_brl: usdBrl,
