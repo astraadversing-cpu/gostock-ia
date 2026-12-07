@@ -15,7 +15,7 @@ begin
 
   create temp table ps_s as
   with f as (
-    select a.mint, a.m, a.p, a.l, a.bu, a.se, c.p p30, c.l l30,
+    select a.mint, a.m, a.p, a.l, a.bu, a.se, t.pair_created_at, c.p p30, c.l l30,
       (select d.p from ps_b d where d.mint=a.mint and d.m=a.m-interval '1 min') p1,
       (select d.p from ps_b d where d.mint=a.mint and d.m=a.m-interval '5 min') p5,
       (select d.l from ps_b d where d.mint=a.mint and d.m=a.m-interval '5 min') l5,
