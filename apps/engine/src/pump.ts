@@ -778,8 +778,18 @@ export class PumpRoom {
       }
       const ret = value / basis - 1;
       const ageMin = (now - Date.parse(p.opened_at as string)) / 60_000;
-      if (ret <= PUMP_EXIT.stopLoss) await this.sell({ ...p, last_value_usd: value }, `stop individual: ${Math.round(ret * 100)}%`);
-      else if (ageMin >= PUMP_EXIT.maxHoldMin) await this.sell({ ...p, last_value_usd: value }, `tempo máximo de ${PUMP_EXIT.maxHoldMin} min (${Math.round(ret * 100)}%)`);
+      // Hard per-position loss cap in BRL. Include already-realized P&L/fees from this position,
+      // convert using the live USD-BRL quote, and close the whole position on the next 5 s manage cycle.
+      const netPnlUsd = value - basis + Number(p.realized_pnl_usd ?? 0);
+      const stopLossUsd = usdBrl != null && usdBrl > 0 ? PUMP_EXIT.stopLossBrl / usdBrl : null;
+      if (stopLossUsd != null && netPnlUsd <= -stopLossUsd) {
+        const lossBrl = Math.abs(netPnlUsd * usdBrl);
+        await this.sell({ ...p, last_value_usd: value }, `stop de perda: prejuízo de R$ ${lossBrl.toFixed(2)} (limite R$ ${PUMP_EXIT.stopLossBrl.toFixed(2)})`);
+      } else if (ret <= PUMP_EXIT.stopLoss) {
+        await this.sell({ ...p, last_value_usd: value }, `stop percentual de segurança: ${Math.round(ret * 100)}%`);
+      } else if (ageMin >= PUMP_EXIT.maxHoldMin) {
+        await this.sell({ ...p, last_value_usd: value }, `tempo máximo de ${PUMP_EXIT.maxHoldMin} min (${Math.round(ret * 100)}%)`);
+      }
     }
   }
 
