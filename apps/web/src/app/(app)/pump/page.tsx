@@ -1,7 +1,7 @@
 import Link from "next/link";
 import QRCode from "qrcode";
 import { ArrowDownToLine, ArrowUpFromLine, Bot, BrainCircuit, FlaskConical, History, Rocket, ShieldAlert, Wallet } from "lucide-react";
-import { PUMP_EXIT, PUMP_RULES, pumpProfitCapUsd, refundableRentUsd, type PumpStudy, type WorkerInfo } from "@gostock/core";
+import { PUMP_EXIT, PUMP_RULES, refundableRentUsd, type PumpStudy, type WorkerInfo } from "@gostock/core";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { Empty, PageHeader, Panel, fmtDateTime } from "@/components/ui";
 import { createSupabaseServer } from "@/lib/supabase/server";
@@ -42,7 +42,6 @@ export default async function PumpPage() {
   ]);
   const info = (hb?.info ?? {}) as WorkerInfo;
   const usdBrl = info.fx?.usd_brl ?? null;
-  const capUsd = pumpProfitCapUsd(usdBrl);
   const study = (studyRow?.result ?? null) as PumpStudy | null;
   const grp = (k: string) => study?.groups.find((g) => g.group === k) ?? null;
   const at = (g: ReturnType<typeof grp>, r: number) => (g ? g.hit[g.r.findIndex((x) => Math.abs(Number(x) - r) < 1e-6)] : undefined);
@@ -69,7 +68,7 @@ export default async function PumpPage() {
   return (
     <>
       <AutoRefresh everyMs={10_000} />
-      <PageHeader title="Sala Pump" subtitle="Robô de IA que entra só em memecoins com pool crescendo forte, quando o estudo do histórico dá boa chance de lucrar R$ 4 por operação · carteira separada" />
+      <PageHeader title="Sala Pump" subtitle="Robô de IA com metas sobre o patrimônio total, proteção móvel de 20% e carteira independente" />
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <section className="panel p-5 lg:col-span-2 relative overflow-hidden">
@@ -118,7 +117,7 @@ export default async function PumpPage() {
                       <p className={tone(ret)}>{`${ret >= 0 ? "+" : ""}${(ret * 100).toFixed(1)}%`}</p>
                       <p className="text-muted">custo {usd(basis)}</p>
                       <p className={tone(net)}>líquido {net >= 0 ? "+" : "−"}{brl(Math.abs(net))}</p>
-                      <p className="text-[#CFFF6B]">{n(p.partials) > 0 ? `metade vendida · resto até +${brl(capUsd)}` : `vende tudo em +${brl(capUsd)}`}</p>
+                      <p className="text-[#CFFF6B]">saída pela meta global da carteira</p>
                       <div className="mt-1">
                         <ClosePosition id={p.id} />
                       </div>
@@ -138,7 +137,7 @@ export default async function PumpPage() {
               <CopyAddress address={pumpWallet.address} />
               <p className="text-[12px] text-muted">
                 Rede <b>Solana</b>. Envie SOL e/ou USDC. Com o robô ligado, o SOL acima de {PUMP_RULES.reserveSol} SOL vira USDC sozinho (o resto fica para taxas). Este endereço é só da Sala Pump: não
-                mexe no saldo da tela inicial. Para a meta de R$ 4 ter boa chance, o estudo pede uns US$ 10 (≈ R$ 57) ou mais na sala.
+                mexe no saldo da tela inicial. O robô dimensiona cada entrada conforme o estudo histórico, o saldo disponível e os custos reais.
               </p>
               {deposits && deposits.length > 0 && (
                 <ul className="text-[12px] space-y-1 border-t border-line pt-2">
@@ -188,12 +187,12 @@ export default async function PumpPage() {
           <ul className="text-[12px] space-y-1.5 text-muted">
             <li>Nada de moeda recém-lançada: só pares com {PUMP_RULES.minPairAgeMin} min ou mais e pool de US$ {PUMP_RULES.minPoolUsd / 1000} mil ou mais.</li>
             <li>Entra só com pool +{PUMP_RULES.groupB.pool * 100}% e preço +{PUMP_RULES.groupB.price * 100}% em 30 min (ou mais), perto da máxima e com mais compradores que vendedores.</li>
-            <li>Meta fixa de +R$ {PUMP_EXIT.profitTargetBrl} líquidos por operação: só entra se o estudo der chance conservadora de {Math.round(PUMP_RULES.minProbLower * 100)}% ou mais de chegar lá antes do stop, com resultado esperado positivo (já descontando taxas e custo).</li>
-            <li>Tamanho: o valor com melhor resultado esperado entre partes do saldo e US$ 8–15 (com a meta de R$ 4, cerca de US$ 10 por operação); uma moeda por vez somando as duas salas: a próxima compra só depois da venda.</li>
+            <li>O objetivo de cada entrada é calculado pelo estudo de 72 h: probabilidade conservadora mínima de {Math.round(PUMP_RULES.minProbLower * 100)}% e resultado esperado positivo, sem take-profit fixo por operação.</li>
+            <li>Tamanho dinâmico conforme patrimônio, saldo livre, probabilidade histórica e custos; uma moeda por vez somando as duas salas.</li>
             <li>RugCheck sem risco crítico, custo de ida e volta até {PUMP_RULES.maxRoundTrip * 100}% e a IA não pode vetar.</li>
-            <li>Moeda oscilando demais (sobe e desce 8%+ em 3 min, virando 2 vezes ou mais): vende com qualquer lucro a partir de +R$ 1.</li>
-            <li>Saída: ao lucrar +R$ {PUMP_EXIT.profitCapBrl} vende tudo na hora e parte para outra; stop {PUMP_EXIT.stopLoss * 100}%; no máximo {PUMP_EXIT.maxHoldMin} min (igual ao estudo).</li>
-            <li>Pausa no dia se perder {PUMP_RULES.dailyLossPct * 100}% e não recompra a mesma moeda por {PUMP_RULES.cooldownMin / 60} h.</li>
+            <li>Meta global inicial no próximo múltiplo de R$ 10 (ex.: R$ 90); depois avança em metas de R$ 10, liquidando todas as posições ao atingir cada uma.</li>
+            <li>Proteção móvel: liquida a carteira se o patrimônio cair 20% desde o maior valor registrado; após esse acionamento, pausa novas entradas.</li>
+            <li>Proteções adicionais por posição: stop {PUMP_EXIT.stopLoss * 100}% e tempo máximo de {PUMP_EXIT.maxHoldMin} min; perda diária máxima de {PUMP_RULES.dailyLossPct * 100}% e quarentena de {PUMP_RULES.cooldownMin / 60} h para a mesma moeda.</li>
           </ul>
         </Panel>
 
