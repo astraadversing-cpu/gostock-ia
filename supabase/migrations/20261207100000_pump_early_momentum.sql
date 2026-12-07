@@ -80,7 +80,7 @@ revoke execute on function public.pump_study_stats(int, numeric, int) from publi
 create or replace function public.pump_live_setups()
 returns jsonb language sql stable security definer set search_path = '' as $$
   select coalesce(jsonb_agg(jsonb_build_object(
-    'mint', t.mint, 'symbol', t.symbol, 'name', t.name, 'dex_id', t.dex_id, 'pair_created_at', t.pair_created_at,
+    'mint', t.mint, 'symbol', t.symbol, 'name', t.name, 'dex_id', t.dex_id, 'pair_created_at', t.pair_created_at, 'snapshot_at', t.snapshot_at,
     'p', t.price_usd, 'l', t.liquidity_usd, 'bu', t.buys_m5, 'se', t.sells_m5, 'vol_m5', t.volume_m5,
     'change_m5', t.change_m5, 'change_h1', t.change_h1, 'mcap', coalesce(t.market_cap_usd, t.fdv_usd),
     'risk_level', t.risk_level, 'risk_flags', t.risk_flags,
