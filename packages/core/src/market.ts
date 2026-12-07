@@ -213,7 +213,7 @@ export const DEFAULT_TRACKING: TrackingRules = {
   dropLiquidityBelow: 5_000,
   dropAfterLowLiqMinutes: 15,
   maxPairAgeHours: 72,
-  maxTracked: 60,
+  maxTracked: 120,
 };
 
 export function isTrackable(s: Snapshot, now: number, r: TrackingRules = DEFAULT_TRACKING): boolean {
@@ -226,9 +226,13 @@ export function isTrackable(s: Snapshot, now: number, r: TrackingRules = DEFAULT
   return true;
 }
 
-/** Rank candidates for the limited tracking slots: most 1h volume first. */
+/** Rank candidates for tracking: prioritize immediate activity, then sustained volume and usable liquidity. */
 export function rankForTracking(snaps: Snapshot[]): Snapshot[] {
-  return [...snaps].sort((a, b) => (b.volumeH1 ?? 0) - (a.volumeH1 ?? 0));
+  return [...snaps].sort((a, b) =>
+    (b.volumeM5 ?? 0) - (a.volumeM5 ?? 0) ||
+    (b.volumeH1 ?? 0) - (a.volumeH1 ?? 0) ||
+    (b.liquidityUsd ?? 0) - (a.liquidityUsd ?? 0)
+  );
 }
 
 export function chunk<T>(arr: T[], size: number): T[][] {
