@@ -639,7 +639,7 @@ export class PumpRoom {
     }
 
     // Do not move the high-water mark using stale marks or missing FX. Entries remain blocked by entryBlock().
-    if (quotesComplete && usdBrl != null && usdBrl > 0 && solUsd != null && solUsd > 0) {
+    if (quotesComplete && this.wallet.reconciled === true && usdBrl != null && usdBrl > 0 && solUsd != null && solUsd > 0) {
       const equityUsd = freeUsdc + freeSol * solUsd + openValueUsd;
       const { data: guardRows, error: guardError } = await this.db.rpc("pump_equity_guard_update", {
         p_user: await this.owner(),
@@ -702,7 +702,9 @@ export class PumpRoom {
       }
     } else {
       this.guardUnavailable = true;
-      this.blocked = "aguardando cotações confiáveis de SOL/USD e USD/BRL para proteção global";
+      this.blocked = this.wallet.reconciled !== true
+        ? "aguardando conferência da carteira da Sala Pump com a blockchain"
+        : "aguardando cotações confiáveis de SOL/USD e USD/BRL para proteção global";
     }
 
     // No fixed per-trade profit target in the Sala Pump. Keep the individual -20% stop and 90-minute time exit.
