@@ -15,4 +15,5 @@ EXPOSE 3000
 RUN chown -R node:node /app
 USER node
 
-CMD ["sh", "-c", "cd apps/web && ./node_modules/.bin/next start -p ${PORT:-3000}"]
+WORKDIR /app/apps/web
+CMD ["./node_modules/.bin/next", "start"]
