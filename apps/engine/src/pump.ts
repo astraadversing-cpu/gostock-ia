@@ -772,6 +772,8 @@ export class PumpRoom {
           ? "proteção global: patrimônio caiu 20% desde o maior saldo registrado"
           : `meta global de patrimônio atingida: R$ ${Number(persistedGuard.liquidation_target_brl).toFixed(2)}`;
         for (const p of rows) {
+          const isLaura = String(p.symbol ?? "").toUpperCase() === LAURA_SYMBOL;
+          if (persistedGuard.liquidation_reason === "milestone" && isLaura) continue;
           if (p.status === "open" || p.status === "exit_stuck") await this.sell(p, reason);
         }
         return;
