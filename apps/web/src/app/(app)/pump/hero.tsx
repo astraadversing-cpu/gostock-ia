@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import type { CoreState } from "@gostock/core";
 import { AICore } from "@/components/ai-core";
 import { AnimatedNumber } from "@/components/animated-number";
@@ -11,7 +12,7 @@ const tone = (v: number) => (v > 0 ? "text-[#1fd17a]" : v < 0 ? "text-[#ff6b7a]"
 
 /** Live balance of the Sala Pump wallet (its own books) + the room's AI core, like the home screen. */
 export function PumpHero() {
-  const { data, now, online, prefs } = useStatus();
+  const { data, now, online, prefs, cue } = useStatus();
   const p = data?.pump;
   const info = data?.heartbeat?.info?.pump;
   const fx = data?.heartbeat?.info?.fx;
@@ -21,6 +22,26 @@ export function PumpHero() {
   const sol = p ? p.availableSol + p.withdrawingSol : 0;
   const total = p ? p.availableUsdc + p.withdrawingUsdc + p.positionsValueUsd + (solUsd != null ? sol * solUsd : 0) : 0;
   const unrealized = p ? p.positionsValueUsd - p.positionsCostUsd : 0;
+  const previousTrend = useRef<{ total: number; direction: "up" | "down" | "flat" } | null>(null);
+
+  useEffect(() => {
+    const prev = previousTrend.current;
+    if (!p) {
+      previousTrend.current = null;
+      return;
+    }
+    if (prev) {
+      const direction = total > prev.total + 0.01 ? "up" : total < prev.total - 0.01 ? "down" : "flat";
+      if (direction === "up" && prev.direction !== "up" && p.openPositions > 0 && unrealized > 0.01) {
+        cue("profit_small", "profit");
+      } else if (direction === "down" && prev.direction !== "down" && p.openPositions > 0 && unrealized < -0.01) {
+        cue("loss", "trades");
+      }
+      previousTrend.current = { total, direction };
+    } else {
+      previousTrend.current = { total, direction: "flat" };
+    }
+  }, [total, unrealized, p?.openPositions, cue]);
 
   const core: CoreState = !online || !info
     ? "STOPPED"
