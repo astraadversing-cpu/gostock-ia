@@ -128,7 +128,7 @@ export function PumpEngineStats() {
         ["Maior patrimônio", i.equity_guard?.peak_equity_brl != null ? `R$ ${i.equity_guard.peak_equity_brl.toFixed(2)}` : "inicializando"],
         ["Próxima meta global", i.equity_guard?.next_target_brl != null ? `R$ ${i.equity_guard.next_target_brl.toFixed(2)}` : "calculando"],
         ["Proteção móvel", i.equity_guard?.halted ? "acionada · robô pausado" : i.equity_guard?.drawdown_trigger_brl != null ? `liquida em R$ ${i.equity_guard.drawdown_trigger_brl.toFixed(2)}` : "aguardando"],
-        ["Saída por posição", "stop -20% · limite 90 min"],
+        ["Saída por posição", "stop de perda R$ 4 · limite 90 min"],
         ["Entradas hoje", String(i.entered_today)],
         ["Posições abertas", `${i.open} de 1`],
         ["IA (OpenAI)", i.ai ?? "—"],
