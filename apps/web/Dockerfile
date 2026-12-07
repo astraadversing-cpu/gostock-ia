@@ -10,6 +10,7 @@ RUN pnpm --filter @gostock/web build
 
 ENV NODE_ENV=production
 ENV HOSTNAME=0.0.0.0
+ENV NEXT_TELEMETRY_DISABLED=1
 EXPOSE 3000
 
 RUN chown -R node:node /app
