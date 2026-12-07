@@ -88,6 +88,7 @@ export interface LiveSetup {
   l1?: number | null;
   l5?: number | null;
   hi5?: number | null;
+  snapshot_at?: string | null;
 }
 
 export type PumpGroup = "A" | "B" | "C";
@@ -141,6 +142,7 @@ export function classifyPumpSetup(x: LiveSetup, now: number, r = PUMP_RULES): Se
     v.poolGrowth5 != null && v.poolGrowth5 >= r.groupC.pool5 &&
     v.priceGrowth5 != null && v.priceGrowth5 >= r.groupC.price5 &&
     v.priceGrowth1 != null && v.priceGrowth1 >= 0.002 &&
+    x.snapshot_at != null && Number.isFinite(Date.parse(x.snapshot_at)) && now - Date.parse(x.snapshot_at) >= 0 && now - Date.parse(x.snapshot_at) <= 90_000 &&
     v.fromHigh5 != null && v.fromHigh5 >= -0.03) v.group = "C";
   else v.reasons.push("sem aceleração inicial confirmada em 5 min nem expansão suficiente em 30 min");
   return v;
