@@ -20,9 +20,11 @@ import { Earn } from "./earn.ts";
 
 const VERSION = "1.0.0";
 const WORKER_ID = process.env.WORKER_ID ?? "engine-1";
-const COMMAND_POLL_MS = 2_000;
+const COMMAND_POLL_MS = 10_000;
 // Emergency load-shedding: pause discovery/analytics, never custody or position exits.
 const PAUSE_MARKET_RESEARCH = process.env.PAUSE_MARKET_RESEARCH !== "false";
+// Load shedding: slow non-critical database polling while preserving position exits and payouts.
+const SAFE_HEARTBEAT_INTERVAL_MS = Math.max(HEARTBEAT_INTERVAL_MS, 60_000);
 
 function requireEnv(name: string): string {
   const v = process.env[name];
@@ -312,7 +314,7 @@ process.on("unhandledRejection", (e) => {
 
 log("info", "GoStock.IA engine iniciando", { version: VERSION });
 await beat("starting");
-loop(() => beat("running"), HEARTBEAT_INTERVAL_MS, "heartbeat");
+loop(() => beat("running"), SAFE_HEARTBEAT_INTERVAL_MS, "heartbeat");
 loop(processCommands, COMMAND_POLL_MS, "commands");
 // Stage 3: market data (public sources only, no trading)
 if (!PAUSE_MARKET_RESEARCH) {
@@ -327,7 +329,7 @@ if (!PAUSE_MARKET_RESEARCH) {
 const pusher = new Pusher(supabase, (level, msg, extra) => log(level, msg, extra));
 try {
   await pusher.init();
-  loop(() => pusher.flush(), 3_000, "push");
+  loop(() => pusher.flush(), 15_000, "push");
 } catch (e) {
   log("error", "notificações push indisponíveis", { error: (e as Error).message });
 }
@@ -377,7 +379,7 @@ async function statusNote() {
 }
 
 // FX + SOL price (also proves the Jupiter key every 5 min)
-loop(refreshFx, 300_000, "fx");
+loop(refreshFx, 600_000, "fx");
 // Stage 5: custody — wallet, deposits, reconciliation, withdrawals
 try {
   await wallet.init();
@@ -394,7 +396,7 @@ if (wallet.address) {
   loop(async () => {
     await wallet.syncDeposits();
     await wallet.refresh();
-  }, 30_000, "wallet.sync");
+  }, 60_000, "wallet.sync");
 }
 if (wallet.ready) loop(() => wallet.processWithdrawals(), 20_000, "wallet.withdrawals");
 // Sala Pump custody: its own wallet (created on first start), deposits, reconciliation and withdrawals.
@@ -410,7 +412,7 @@ if (pumpWallet.address) {
   loop(async () => {
     await pumpWallet.syncDeposits();
     await pumpWallet.refresh();
-  }, 30_000, "pump.wallet.sync");
+  }, 60_000, "pump.wallet.sync");
 }
 if (pumpWallet.ready) loop(() => pumpWallet.processWithdrawals(), 20_000, "pump.wallet.withdrawals");
 // Stage 4: Hunter + paper trading (only when the owner turns the bot on, mode paper)
@@ -422,9 +424,9 @@ if (titan && jupiter) {
   // Entries come from the Sala Pump analysis (pump.hunt feeds both rooms); the old score Hunter is off.
   // Exits every 5 s, like the Sala Pump: a fixed R$ target on a fast coin is easy to miss between checks.
   loop(() => titan.manage(), 5_000, "titan.manage");
-  setTimeout(() => loop(() => titan.updateOutcomes(), 60_000, "titan.lab"), 20_000);
+  setTimeout(() => loop(() => titan.updateOutcomes(), 300_000, "titan.lab"), 20_000);
   setTimeout(() => loop(() => titan.sweepRent(), 600_000, "titan.rent"), 90_000);
-  loop(() => titan.dailySummary(), 120_000, "titan.daily");
+  loop(() => titan.dailySummary(), 600_000, "titan.daily");
 } else {
   log("warn", "JUPITER_API_KEY ausente: Hunter, paper e execução desligados");
 }
