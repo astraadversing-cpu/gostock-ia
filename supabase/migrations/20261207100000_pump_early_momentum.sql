@@ -22,6 +22,8 @@ begin
       max(a.p) over (partition by a.mint order by a.m range between interval '30 min' preceding and current row) hi30,
       max(a.p) over (partition by a.mint order by a.m range between interval '5 min' preceding and current row) hi5
     from ps_b a join ps_b c on c.mint = a.mint and c.m = a.m - interval '30 min'
+    join public.tokens t on t.mint = a.mint
+    where t.pair_created_at is not null
   )
   select f.*,
     case
@@ -34,6 +36,7 @@ begin
       else 'Z' end grp
   from f
   where f.l >= 30000
+    and f.m >= f.pair_created_at + interval '15 min'
     and extract(minute from f.m)::int % 3 = 0
     and f.m < (select max(m) from ps_b) - make_interval(mins => p_horizon_min);
 
@@ -73,23 +76,6 @@ end $$;
 revoke execute on function public.pump_study_stats(int, numeric, int) from public, anon, authenticated;
 
 -- Live numbers of every monitored token with a fresh snapshot: now vs 30 min ago, and the 30-min high.
-create or replace function public.pump_live_setups()
-returns jsonb language sql stable security definer set search_path = '' as $$
-  select coalesce(jsonb_agg(jsonb_build_object(
-    'mint', t.mint, 'symbol', t.symbol, 'name', t.name, 'dex_id', t.dex_id, 'pair_created_at', t.pair_created_at,
-    'p', t.price_usd, 'l', t.liquidity_usd, 'bu', t.buys_m5, 'se', t.sells_m5, 'vol_m5', t.volume_m5,
-    'change_m5', t.change_m5, 'change_h1', t.change_h1, 'mcap', coalesce(t.market_cap_usd, t.fdv_usd),
-    'risk_level', t.risk_level, 'risk_flags', t.risk_flags,
-    'p30', h.p30, 'l30', h.l30, 'hi30', h.hi30)), '[]'::jsonb)
-  from public.tokens t
-  cross join lateral (
-    select
-      (select s.price_usd from public.market_snapshots s where s.mint = t.mint and s.ts between now() - interval '33 min' and now() - interval '27 min' order by abs(extract(epoch from (s.ts - (now() - interval '30 min')))) limit 1) p30,
-      (select s.liquidity_usd from public.market_snapshots s where s.mint = t.mint and s.ts between now() - interval '33 min' and now() - interval '27 min' order by abs(extract(epoch from (s.ts - (now() - interval '30 min')))) limit 1) l30,
-      (select max(s.price_usd) from public.market_snapshots s where s.mint = t.mint and s.ts >= now() - interval '30 min') hi30
-  ) h
-  where t.tracked and t.snapshot_at > now() - interval '3 min' and t.price_usd > 0;
-$$;
 
 create or replace function public.pump_live_setups()
 returns jsonb language sql stable security definer set search_path = '' as $$
