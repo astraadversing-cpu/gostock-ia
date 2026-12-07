@@ -739,6 +739,28 @@ export class PumpRoom {
         : "aguardando cotações confiáveis de SOL/USD e USD/BRL para proteção global";
     }
 
+    // If a global liquidation was already persisted, honor it even when a fresh market/FX quote is unavailable.
+    if (this.guardUnavailable) {
+      const { data: persistedGuard } = await this.db.from("pump_equity_guard")
+        .select("halted,liquidation_reason,liquidation_target_brl")
+        .eq("id", 1).maybeSingle();
+      if (persistedGuard?.halted) {
+        this.blocked = "proteção de patrimônio acionada: perda máxima de 20%; Sala Pump pausada";
+        this.think(this.blocked);
+        return;
+      }
+      if (persistedGuard?.liquidation_reason) {
+        this.blocked = "liquidação global em andamento; novas entradas bloqueadas";
+        const reason = persistedGuard.liquidation_reason === "drawdown"
+          ? "proteção global: patrimônio caiu 20% desde o maior saldo registrado"
+          : `meta global de patrimônio atingida: R$ ${Number(persistedGuard.liquidation_target_brl).toFixed(2)}`;
+        for (const p of rows) {
+          if (p.status === "open" || p.status === "exit_stuck") await this.sell(p, reason);
+        }
+        return;
+      }
+    }
+
     // No fixed per-trade profit target in the Sala Pump. Keep the individual -20% stop and 90-minute time exit.
     for (const p of rows) {
       if (p.status !== "open") continue;
