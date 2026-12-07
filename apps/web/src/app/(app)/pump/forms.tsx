@@ -3,11 +3,50 @@
 import { useState, useTransition } from "react";
 import { Power, X } from "lucide-react";
 import { useStatus } from "@/components/status-provider";
-import { closePumpPosition, setPumpEnabled, type ActionState } from "./actions";
+import { closePumpPosition, requestPumpWithdrawal, setPumpEnabled, type ActionState } from "./actions";
 
 function Msg({ s }: { s: ActionState }) {
   if (!s.message) return null;
   return <p className={`text-[12px] mt-2 ${s.ok ? "text-[#1fd17a]" : "text-[#ff8a95]"}`}>{s.message}</p>;
+}
+
+
+export function PumpWithdrawForm({ maxUsdc, maxSol, disabled }: { maxUsdc: number; maxSol: number; disabled: boolean }) {
+  const [state, action, pending] = useActionState(requestPumpWithdrawal, {});
+  const [asset, setAsset] = useState<"USDC" | "SOL">("USDC");
+  const [amount, setAmount] = useState("");
+  const max = asset === "USDC" ? Math.max(0, maxUsdc) : Math.max(0, maxSol - 0.01);
+  const maxText = asset === "USDC" ? max.toFixed(2) : max.toFixed(4);
+
+  return (
+    <form action={action} className="space-y-3">
+      <div className="grid grid-cols-[110px_1fr] gap-2">
+        <label className="field">
+          <span>Ativo</span>
+          <select name="asset" value={asset} onChange={(e) => { setAsset(e.target.value as "USDC" | "SOL"); setAmount(""); }} className="h-11 rounded-xl bg-graphite-2 border border-line px-3 text-[16px]">
+            <option value="USDC">USDC</option>
+            <option value="SOL">SOL</option>
+          </select>
+        </label>
+        <label className="field">
+          <span>Valor · disponível {maxText} {asset}</span>
+          <div className="flex gap-2">
+            <input name="amount" value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" placeholder="0,00" required className="min-w-0 flex-1" />
+            <button type="button" className="btn-ghost !border-line !h-11 px-3 text-[12px]" disabled={max <= 0} onClick={() => setAmount(maxText.replace(".", ","))}>TUDO</button>
+          </div>
+        </label>
+      </div>
+      <label className="field">
+        <span>Código 2FA</span>
+        <input name="code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} placeholder="000000" required />
+      </label>
+      <button className="btn-primary w-full" disabled={pending || disabled || max <= 0}>
+        {pending ? "Reservando…" : "SACAR DA SALA PUMP"}
+      </button>
+      <p className="text-[11px] text-muted">O saque sai diretamente da carteira Pump. Para SOL, 0,01 SOL fica reservado para taxas de rede.</p>
+      <Msg s={state} />
+    </form>
+  );
 }
 
 /** On/off switch of the room's robot. Turning it off never sells: open positions stay protected. */

@@ -6,7 +6,7 @@ import { AutoRefresh } from "@/components/auto-refresh";
 import { Empty, PageHeader, Panel, fmtDateTime } from "@/components/ui";
 import { createSupabaseServer } from "@/lib/supabase/server";
 import { CopyAddress } from "../carteira/wallet-forms";
-import { ClosePosition, PumpToggle } from "./forms";
+import { ClosePosition, PumpToggle, PumpWithdrawForm } from "./forms";
 import { PumpEngineStats, PumpHero } from "./hero";
 
 export const dynamic = "force-dynamic";
@@ -27,9 +27,10 @@ const WD_STATUS: Record<string, string> = { reserved: "reservado", submitted: "e
 export default async function PumpPage() {
   const supabase = await createSupabaseServer();
   const now = Date.now();
-  const [{ data: ps }, { data: wallets }, { data: open }, { data: closed }, { data: cands }, { data: withdrawals }, { data: deposits }, { data: settings }, { data: studyRow }, { data: hb }] = await Promise.all([
+  const [{ data: ps }, { data: wallets }, { data: pumpBalances }, { data: open }, { data: closed }, { data: cands }, { data: withdrawals }, { data: deposits }, { data: settings }, { data: studyRow }, { data: hb }] = await Promise.all([
     supabase.from("pump_settings").select("enabled").maybeSingle(),
     supabase.from("wallets").select("kind,address,active_from,revoked_at,created_at").in("kind", ["pump", "withdrawal"]).is("revoked_at", null),
+    supabase.from("pump_balances").select("account,asset,amount"),
     supabase.from("pump_positions").select("id,mint,symbol,name,status,cost_usd,cost_basis_usd,last_value_usd,peak_value_usd,score,entry_reason,opened_at,graduated,target_usd,realized_pnl_usd,fees_usd,rent_reclaimed_at,partials").in("status", ["open", "closing", "exit_stuck"]).order("opened_at", { ascending: false }),
     supabase.from("pump_positions").select("id,mint,symbol,cost_usd,realized_pnl_usd,exit_reason,opened_at,closed_at").eq("status", "closed").order("closed_at", { ascending: false }).limit(15),
     supabase.from("pump_candidates").select("id,mint,symbol,name,score,decision,reasons,ai,size_usd,created_at").order("created_at", { ascending: false }).limit(15),
@@ -39,7 +40,8 @@ export default async function PumpPage() {
     supabase.from("pump_study").select("at,result").maybeSingle(),
     supabase.from("worker_heartbeats").select("info").order("last_seen", { ascending: false }).limit(1).maybeSingle(),
   ]);
-  const usdBrl = ((hb?.info ?? {}) as WorkerInfo).fx?.usd_brl ?? null;
+  const info = (hb?.info ?? {}) as WorkerInfo;
+  const usdBrl = info.fx?.usd_brl ?? null;
   const capUsd = pumpProfitCapUsd(usdBrl);
   const study = (studyRow?.result ?? null) as PumpStudy | null;
   const grp = (k: string) => study?.groups.find((g) => g.group === k) ?? null;
@@ -51,6 +53,13 @@ export default async function PumpPage() {
   ];
 
   const pumpWallet = wallets?.find((w) => w.kind === "pump");
+  const withdrawalDest = wallets?.filter((w) => w.kind === "withdrawal").sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0] ?? null;
+  const destinationActive = Boolean(withdrawalDest && Date.parse(withdrawalDest.active_from) <= now);
+  const lastHeartbeat = hb?.last_seen ? Date.parse(String(hb.last_seen)) : 0;
+  const pumpEngineReady = lastHeartbeat > 0 && now - lastHeartbeat <= 90_000 && info.pump?.wallet?.status === "ready";
+  const pumpAvailable = (asset: string) => n(pumpBalances?.find((r) => r.account === "available" && r.asset === asset)?.amount);
+  const pumpUsdc = pumpAvailable("USDC");
+  const pumpSol = pumpAvailable("SOL");
   const qr = pumpWallet ? await QRCode.toString(pumpWallet.address, { type: "svg", margin: 1, width: 168, color: { dark: "#e8eefb", light: "#00000000" } }) : null;
 
   const closedRows = closed ?? [];
@@ -256,13 +265,30 @@ export default async function PumpPage() {
           )}
         </Panel>
 
-        <Panel title="Sacar" icon={ArrowUpFromLine}>
-          <p className="text-[13px] text-muted">
-            O rendimento desta sala é sacado junto com o da tela inicial, num saque só, somando o resultado das duas carteiras.
-          </p>
-          <Link href="/carteira" className="btn-ghost !border-line w-full inline-flex items-center justify-center gap-2 mt-3">
-            <ArrowUpFromLine size={15} /> Sacar rendimento na Carteira
-          </Link>
+        <Panel title="Sacar saldo da Sala Pump" icon={ArrowUpFromLine}>
+          <div className="grid grid-cols-2 gap-3 mb-3">
+            <div className="rounded-xl border border-line p-3">
+              <p className="text-[11px] text-muted">USDC disponível</p>
+              <p className="font-mono text-[17px]">{pumpUsdc.toFixed(2)}</p>
+            </div>
+            <div className="rounded-xl border border-line p-3">
+              <p className="text-[11px] text-muted">SOL disponível</p>
+              <p className="font-mono text-[17px]">{pumpSol.toFixed(4)}</p>
+            </div>
+          </div>
+          <p className="text-[12px] text-muted mb-3">Saque independente: o valor sai diretamente da carteira da Sala Pump, sem passar pela carteira inicial.</p>
+          {!destinationActive && (
+            <div className="rounded-xl border border-[#f5a524]/40 bg-[#f5a524]/5 p-3 mb-3">
+              <p className="text-[12px] text-[#f5c46b]">
+                {withdrawalDest ? `O destino cadastrado libera em ${fmtDateTime(withdrawalDest.active_from)}.` : "Cadastre um endereço de saque na página Carteira. Por segurança, ele libera após 24 horas."}
+              </p>
+              <Link href="/carteira" className="text-[12px] underline mt-2 inline-block">Cadastrar ou consultar destino de saque</Link>
+            </div>
+          )}
+          {!pumpEngineReady && (
+            <p className="text-[12px] text-[#f5c46b] mb-3">Motor da Sala Pump offline ou carteira indisponível. O botão fica bloqueado para não reservar seu saldo sem possibilidade de envio.</p>
+          )}
+          <PumpWithdrawForm maxUsdc={pumpUsdc} maxSol={pumpSol} disabled={!pumpWallet || !destinationActive || !pumpEngineReady} />
           {withdrawals && withdrawals.length > 0 && (
             <ul className="text-[12px] space-y-1 border-t border-line pt-2 mt-3">
               {withdrawals.map((w) => (
