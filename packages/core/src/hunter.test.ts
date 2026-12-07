@@ -228,13 +228,20 @@ test("conviction sizing: half below 75 or with unlocked LP", () => {
   assert.equal(convictionMultiplier(80, false), 1);
 });
 
-test("quarentena depois de sair: 6 h após prejuízo, 2 h após lucro", () => {
+test("quarentena: só prejuízo líquido de 20% ou mais bloqueia por 4 h; lucro mantém 2 h", () => {
   const now = Date.parse("2026-12-04T22:00:00Z");
-  assert.equal(inCooldown("2026-12-04T21:50:00Z", -0.25, now), true);
-  assert.equal(inCooldown("2026-12-04T17:00:00Z", -0.25, now), true);
-  assert.equal(inCooldown("2026-12-04T15:00:00Z", -0.25, now), false);
-  assert.equal(inCooldown("2026-12-04T21:00:00Z", 0.3, now), true);
-  assert.equal(inCooldown("2026-12-04T19:00:00Z", 0.3, now), false);
+  // Losses below 20% do not trigger quarantine.
+  assert.equal(inCooldown("2026-12-04T21:50:00Z", -0.19, 1, now), false);
+  // Exactly 20% and larger losses block for up to 4 hours.
+  assert.equal(inCooldown("2026-12-04T21:50:00Z", -20, 100, now), true);
+  assert.equal(inCooldown("2026-12-04T17:00:00Z", -25, 100, now), true);
+  assert.equal(inCooldown("2026-12-04T17:00:00Z", -25, 100, now), true);
+  assert.equal(inCooldown("2026-12-04T17:59:59Z", -25, 100, now), false);
+  // Profitable exits keep the existing 2-hour cooldown.
+  assert.equal(inCooldown("2026-12-04T21:00:00Z", 0.3, 1, now), true);
+  assert.equal(inCooldown("2026-12-04T19:00:00Z", 0.3, 1, now), false);
+  // Unknown cost basis cannot be classified as a high loss.
+  assert.equal(inCooldown("2026-12-04T21:50:00Z", -1, 0, now), false);
 });
 
 test("unlocked LP: blocked on small/young pools, allowed on big pools 24 h+ old", async () => {
