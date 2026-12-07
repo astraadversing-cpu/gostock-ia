@@ -111,7 +111,8 @@ export function classifyPumpSetup(x: LiveSetup, now: number, r = PUMP_RULES): Se
   };
   if (v.poolGrowth == null || v.priceGrowth == null) v.reasons.push("sem 30 min de histórico");
   if ((l ?? 0) < r.minPoolUsd) v.reasons.push(`pool abaixo de US$ ${r.minPoolUsd / 1000} mil`);
-  if (v.ageMin != null && v.ageMin < r.minPairAgeMin) v.reasons.push("moeda nova demais");
+  if (v.ageMin == null) v.reasons.push("idade do par indisponível");
+  else if (v.ageMin < r.minPairAgeMin) v.reasons.push("moeda nova demais");
   if (v.fromHigh != null && v.fromHigh < r.nearHigh - 1) v.reasons.push("caiu da máxima de 30 min");
   if (bu < se) v.reasons.push("vendedores dominando");
   if (v.priceGrowth != null && v.priceGrowth > r.maxPriceRun30) v.reasons.push("alta vertical demais");
