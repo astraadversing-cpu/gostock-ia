@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect, useRef } from "react";
 import { ArrowDownLeft, ArrowUpRight, History, Repeat, ShoppingCart, Tag } from "lucide-react";
 import { useStatus } from "./status-provider";
 import { AnimatedNumber } from "./animated-number";
@@ -10,6 +11,29 @@ const usd = (v: number) => `US$ ${v.toLocaleString("pt-BR", { minimumFractionDig
 const signed = (v: number, digits: number, unit: string) =>
   `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toLocaleString("pt-BR", { minimumFractionDigits: digits, maximumFractionDigits: digits })} ${unit}`;
 const tone = (v: number) => (v > 0 ? "text-[#1fd17a]" : v < 0 ? "text-[#ff6b7a]" : "text-muted");
+
+/** Play one fixed cue when the live portfolio trend changes into profit or loss. */
+function WalletTrendSound({ total, unrealized, openPositions }: { total: number; unrealized: number; openPositions: number }) {
+  const { cue } = useStatus();
+  const previous = useRef<{ total: number; direction: "up" | "down" | "flat" } | null>(null);
+
+  useEffect(() => {
+    const prev = previous.current;
+    if (prev) {
+      const direction = total > prev.total + 0.01 ? "up" : total < prev.total - 0.01 ? "down" : "flat";
+      if (direction === "up" && prev.direction !== "up" && openPositions > 0 && unrealized > 0.01) {
+        cue("profit_small", "profit");
+      } else if (direction === "down" && prev.direction !== "down" && openPositions > 0 && unrealized < -0.01) {
+        cue("loss", "trades");
+      }
+      previous.current = { total, direction };
+    } else {
+      previous.current = { total, direction: "flat" };
+    }
+  }, [total, unrealized, openPositions, cue]);
+
+  return null;
+}
 
 /** Live equity from the ledger (+ current value of open real positions), refreshed with the status feed. */
 export function WalletHero() {
@@ -44,6 +68,7 @@ export function WalletHero() {
 
   return (
     <>
+      <WalletTrendSound total={total} unrealized={unrealized} openPositions={w.openPositions} />
       <div className="flex items-center gap-2">
         <p className="panel-title">Patrimônio total</p>
         <span className={`chip !h-5 !text-[10px] ${w.reconciled ? "text-[#1fd17a] border-[#1fd17a]/40" : w.reconciled === false ? "text-[#ff8a95] border-[#ff8a95]/40" : "text-muted border-line"}`}>
