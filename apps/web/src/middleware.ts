@@ -5,6 +5,14 @@ const PUBLIC_PATHS = ["/login", "/auth/confirm"];
 
 export async function middleware(request: NextRequest) {
   let response = NextResponse.next({ request });
+  const path = request.nextUrl.pathname;
+  const isPublic = PUBLIC_PATHS.some((p) => path === p || path.startsWith(`${p}/`));
+
+  // Public auth routes validate their session in the page/route itself.
+  // Skipping a second refresh here avoids reusing a rotated refresh token
+  // between middleware and the Server Component on /login.
+  if (isPublic) return response;
+
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   if (!url || !key) {
@@ -29,10 +37,7 @@ export async function middleware(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
 
-  const path = request.nextUrl.pathname;
-  const isPublic = PUBLIC_PATHS.some((p) => path === p || path.startsWith(`${p}/`));
-
-  if (!user && !isPublic) {
+  if (!user) {
     if (path.startsWith("/api/")) {
       return NextResponse.json({ error: "não autenticado" }, { status: 401 });
     }
