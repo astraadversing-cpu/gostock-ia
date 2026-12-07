@@ -19,7 +19,9 @@ import { PumpRoom } from "./pump.ts";
 import { Earn } from "./earn.ts";
 
 const VERSION = "1.0.0";
-const WORKER_ID = process.env.WORKER_ID ?? "engine-1";
+const WORKER_ID = process.env.WORKER_ID ?? "engine-recovery";
+// A worker without an explicit identity and custody/execution keys must never consume the live command queue.
+const isPrimaryWorker = Boolean(process.env.WORKER_ID && process.env.JUPITER_API_KEY && process.env.WALLET_MASTER_KEY);
 const COMMAND_POLL_MS = 2_000;
 
 function requireEnv(name: string): string {
@@ -311,12 +313,16 @@ process.on("unhandledRejection", (e) => {
 log("info", "GoStock.IA engine iniciando", { version: VERSION });
 await beat("starting");
 loop(() => beat("running"), HEARTBEAT_INTERVAL_MS, "heartbeat");
-loop(processCommands, COMMAND_POLL_MS, "commands");
-// Stage 3: market data (public sources only, no trading)
-loop(() => market.discover(), 180_000, "market.discover");
-setTimeout(() => loop(() => market.snapshot(), 120_000, "market.snapshot"), 15_000);
-setTimeout(() => loop(() => market.checkRisk(), 120_000, "market.risk"), 30_000);
-loop(() => market.flushSourceStats([analyst.source, rpc.source, fxSource, ...market.copySources, ...(pump ? pump.sourceList : []), ...(smart.trackerSource ? [smart.trackerSource] : []), ...(jupiter ? [jupiter.source] : [])]), 120_000, "market.sources");
+if (isPrimaryWorker) {
+  loop(processCommands, COMMAND_POLL_MS, "commands");
+  // Market collection is reserved for the fully configured production worker.
+  loop(() => market.discover(), 180_000, "market.discover");
+  setTimeout(() => loop(() => market.snapshot(), 120_000, "market.snapshot"), 15_000);
+  setTimeout(() => loop(() => market.checkRisk(), 120_000, "market.risk"), 30_000);
+  loop(() => market.flushSourceStats([analyst.source, rpc.source, fxSource, ...market.copySources, ...(pump ? pump.sourceList : []), ...(smart.trackerSource ? [smart.trackerSource] : []), ...(jupiter ? [jupiter.source] : [])]), 120_000, "market.sources");
+} else {
+  log("warn", "worker secundário sem identidade e chaves de execução: fila financeira e coleta de mercado desativadas");
+}
 // Lock-screen notifications (Web Push) for every new alert
 const pusher = new Pusher(supabase, (level, msg, extra) => log(level, msg, extra));
 try {
@@ -374,7 +380,8 @@ async function statusNote() {
 loop(refreshFx, 300_000, "fx");
 // Stage 5: custody — wallet, deposits, reconciliation, withdrawals
 try {
-  await wallet.init();
+  if (isPrimaryWorker) await wallet.init();
+  else log("warn", "carteira não inicializada neste worker secundário");
 } catch (e) {
   wallet.status = "error";
   lastError = `wallet: ${(e as Error).message}`;
@@ -393,7 +400,8 @@ if (wallet.address) {
 if (wallet.ready) loop(() => wallet.processWithdrawals(), 20_000, "wallet.withdrawals");
 // Sala Pump custody: its own wallet (created on first start), deposits, reconciliation and withdrawals.
 try {
-  await pumpWallet.init();
+  if (isPrimaryWorker) await pumpWallet.init();
+  else log("warn", "carteira Sala Pump não inicializada neste worker secundário");
 } catch (e) {
   pumpWallet.status = "error";
   lastError = `pump.wallet: ${(e as Error).message}`;
@@ -422,7 +430,7 @@ if (titan && jupiter) {
 } else {
   log("warn", "JUPITER_API_KEY ausente: Hunter, paper e execução desligados");
 }
-setTimeout(() => loop(() => market.prune(), 3_600_000, "market.prune"), 120_000);
+if (isPrimaryWorker) setTimeout(() => loop(() => market.prune(), 3_600_000, "market.prune"), 120_000);
 // Smart Money agent (needs the dedicated RPC): discovery, profiling, real-time watch.
 if (smart.stats.enabled) {
   setTimeout(() => loop(() => smart.refreshWatchList(), 600_000, "smart.watch"), 30_000);
