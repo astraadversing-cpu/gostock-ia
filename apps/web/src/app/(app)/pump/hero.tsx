@@ -33,7 +33,7 @@ export function PumpHero() {
     if (prev) {
       const direction = total > prev.total + 0.01 ? "up" : total < prev.total - 0.01 ? "down" : "flat";
       if (direction === "up" && prev.direction !== "up" && p.openPositions > 0 && unrealized > 0.01) {
-        cue("profit_small", "profit");
+        cue("cash_register", "profit");
       } else if (direction === "down" && prev.direction !== "down" && p.openPositions > 0 && unrealized < -0.01) {
         cue("loss", "trades");
       }
