@@ -325,11 +325,15 @@ if (isPrimaryWorker) {
 }
 // Lock-screen notifications (Web Push) for every new alert
 const pusher = new Pusher(supabase, (level, msg, extra) => log(level, msg, extra));
-try {
-  await pusher.init();
-  loop(() => pusher.flush(), 3_000, "push");
-} catch (e) {
-  log("error", "notificações push indisponíveis", { error: (e as Error).message });
+if (isPrimaryWorker) {
+  try {
+    await pusher.init();
+    loop(() => pusher.flush(), 3_000, "push");
+  } catch (e) {
+    log("error", "notificações push indisponíveis", { error: (e as Error).message });
+  }
+} else {
+  log("warn", "notificações push desativadas neste worker secundário");
 }
 // Status note every 10 min on the lock screen: proves the engine, agents and wallet are alive.
 // If it stops arriving, the engine itself is down — that silence is the alarm.
