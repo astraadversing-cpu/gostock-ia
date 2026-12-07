@@ -416,7 +416,7 @@ export class PumpRoom {
       }
     }
     // A strong AI "contra" keeps the coin out of both rooms for the quarantine window (no retry until it says yes).
-    if (!reasons.length && (await this.aiVetoedRecently(x.mint, since))) reasons.push("a IA foi contra esta moeda há pouco (fica de fora por 2 h)");
+    if (!reasons.length && (await this.aiVetoedRecently(x.mint, aiSince))) reasons.push("a IA foi contra esta moeda há pouco (fica de fora por 2 h)");
 
     // 3) Real cost at that size, then the study again with the real cost.
     if (!reasons.length && plan?.plan) {
