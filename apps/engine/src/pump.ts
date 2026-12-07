@@ -336,7 +336,7 @@ export class PumpRoom {
     if (this.wallet.reconciled !== true) return "conferindo a carteira da sala com a blockchain";
     const l = await this.wallet.ledger();
     if ((l["available:SOL"] ?? 0) < PUMP_RULES.minSolForFees) return `deposite um pouco de SOL para as taxas (mínimo ${PUMP_RULES.minSolForFees} SOL)`;
-    if ((l["available:SOL"] ?? 0) > 0 && this.wallet.solUsd == null) return "cotação do SOL indisponível; proteção de patrimônio aguardando preço confiável";
+    if ((l["available:SOL"] ?? 0) > 0 && (this.wallet.solUsd == null || this.wallet.solUsd <= 0)) return "cotação do SOL indisponível; proteção de patrimônio aguardando preço confiável";
     const p = await this.portfolio(l);
     if (p.open >= PUMP_RULES.maxOpen) return `${p.open} posições abertas (máximo ${PUMP_RULES.maxOpen})`;
     if (p.free < PUMP_RULES.minTradeUsd) return (l["available:SOL"] ?? 0) > PUMP_RULES.reserveSol + 0.02 ? "convertendo o SOL depositado em USDC" : `saldo livre abaixo de US$ ${PUMP_RULES.minTradeUsd} — deposite na carteira da sala`;
@@ -656,6 +656,11 @@ export class PumpRoom {
       } else {
         this.guardUnavailable = false;
         const guard = Array.isArray(guardRows) ? guardRows[0] : guardRows;
+        if (!guard) {
+          this.guardUnavailable = true;
+          this.blocked = "proteção de patrimônio sem resposta; novas entradas bloqueadas";
+          return;
+        }
         if (guard) this.guardInfo = {
           equity_usd: equityUsd,
           peak_equity_usd: Number(guard.peak_equity_usd),
