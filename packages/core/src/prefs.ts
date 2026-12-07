@@ -83,6 +83,7 @@ export type SoundCue =
   | "sell"
   | "profit_small"
   | "profit_big"
+  | "cash_register"
   | "loss"
   | "opportunity"
   | "risk"
