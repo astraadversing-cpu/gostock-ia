@@ -36,6 +36,12 @@ const CUES: Record<SoundCue, Note[]> = {
     { f: 2637, t: 0, d: 0.35, g: 0.05 },
     { f: 1760, t: 0.08, d: 0.5, g: 0.12 },
   ],
+  cash_register: [
+    { f: 1760, t: 0, d: 0.07, type: "square", g: 0.045 },
+    { f: 1318.5, t: 0.04, d: 0.16, type: "sine", g: 0.18 },
+    { f: 1975.5, t: 0.11, d: 0.42, type: "sine", g: 0.15 },
+    { f: 1568, t: 0.2, d: 0.28, type: "triangle", g: 0.11 },
+  ],
   profit_big: [
     { f: 1318.5, t: 0, d: 0.7, g: 0.18 },
     { f: 1661.2, t: 0.08, d: 0.7, g: 0.16 },
