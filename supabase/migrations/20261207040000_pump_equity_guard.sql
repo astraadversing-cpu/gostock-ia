@@ -46,6 +46,9 @@ begin
         updated_at = now();
 
   select * into v from public.pump_equity_guard where id = 1 for update;
+  if v.user_id <> p_user then
+    raise exception 'Sala Pump equity guard owner mismatch';
+  end if;
 
   if v.liquidation_reason is null and not v.halted then
     if p_equity_usd <= v.peak_equity_usd * 0.8 then
