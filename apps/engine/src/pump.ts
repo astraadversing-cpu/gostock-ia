@@ -694,7 +694,7 @@ export class PumpRoom {
               (finalLedger["available:SOL"] ?? 0) * solUsd;
             const { error: completeError } = await this.db.rpc("pump_equity_guard_complete", {
               p_equity_usd: finalEquity,
-              p_usd_brl: this.usdBrl,
+              p_usd_brl: usdBrl,
             });
             if (completeError) throw new Error(`concluir liquidação global: ${completeError.message}`);
             this.guardNotice = null;
@@ -713,7 +713,7 @@ export class PumpRoom {
               this.think(this.blocked);
             } else {
               this.blocked = null;
-              this.think(`Meta global concluída. Próxima meta: R$ ${(Math.floor(finalEquity * this.wallet.solUsd * this.usdBrl / 10) + 1) * 10}.`);
+              this.think(`Meta global concluída. Próxima meta: R$ ${(Math.floor(finalEquity * solUsd * usdBrl / 10) + 1) * 10}.`);
             }
           }
           return;
