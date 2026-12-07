@@ -411,6 +411,7 @@ export interface PumpInfo {
   equity_guard?: {
     equity_usd: number | null;
     peak_equity_usd: number | null;
+    peak_equity_brl: number | null;
     next_target_brl: number | null;
     drawdown_trigger_brl: number | null;
     liquidation_reason: string | null;
