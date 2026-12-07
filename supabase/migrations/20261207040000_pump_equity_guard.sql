@@ -39,10 +39,10 @@ begin
   end if;
 
   v_equity_brl := p_equity_usd * p_usd_brl;
-  insert into public.pump_equity_guard (id, user_id, peak_equity_usd, next_target_brl)
+  insert into public.pump_equity_guard as current_guard (id, user_id, peak_equity_usd, next_target_brl)
   values (1, p_user, p_equity_usd, (floor(v_equity_brl / 10) + 1) * 10)
   on conflict (id) do update
-    set peak_equity_usd = greatest(public.pump_equity_guard.peak_equity_usd, excluded.peak_equity_usd),
+    set peak_equity_usd = greatest(current_guard.peak_equity_usd, excluded.peak_equity_usd),
         updated_at = now();
 
   select * into v from public.pump_equity_guard where id = 1 for update;
