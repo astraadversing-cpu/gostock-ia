@@ -277,7 +277,8 @@ export class PumpRoom {
       block: () => this.entryBlock(),
       portfolio: () => this.portfolio(),
       recentlyTraded: async (mint, since) => {
-        const { count } = await this.db.from("pump_positions").select("id", { count: "exact", head: true }).eq("mint", mint).gte("opened_at", since);
+        const { count, error } = await this.db.from("pump_positions").select("id", { count: "exact", head: true }).eq("mint", mint).gte("opened_at", since);
+        if (error) throw new Error(`não foi possível verificar quarentena da moeda: ${error.message}`);
         return (count ?? 0) > 0;
       },
       record: async (c) => {
@@ -309,11 +310,12 @@ export class PumpRoom {
 
   /** Mints held right now in either room: one coin at a time across both (owner rule, dez/2026). */
   private async heldAnywhere(): Promise<Set<string>> {
-    const [{ data: a }, { data: b }] = await Promise.all([
+    const [a, b] = await Promise.all([
       this.db.from("pump_positions").select("mint").in("status", ["open", "closing", "exit_stuck"]),
       this.db.from("positions").select("mint").neq("mode", "paper").in("status", ["open", "closing", "exit_stuck"]),
     ]);
-    return new Set([...(a ?? []), ...(b ?? [])].map((r) => r.mint as string));
+    if (a.error || b.error) throw new Error(`falha ao conferir posições abertas; novas entradas bloqueadas: ${a.error?.message ?? b.error?.message}`);
+    return new Set([...(a.data ?? []), ...(b.data ?? [])].map((r) => r.mint as string));
   }
 
   private rollDay() {
@@ -326,7 +328,8 @@ export class PumpRoom {
 
   /** Null when a new entry may happen; otherwise why not, in plain words. */
   private async entryBlock(): Promise<string | null> {
-    const { data: s } = await this.db.from("settings").select("real_trading_unlocked").limit(1).maybeSingle();
+    const { data: s, error: settingsError } = await this.db.from("settings").select("real_trading_unlocked").limit(1).maybeSingle();
+    if (settingsError) return `não foi possível validar a autorização de dinheiro real: ${settingsError.message}`;
     if (!s?.real_trading_unlocked) return "dinheiro real bloqueado na Carteira";
     if (!this.wallet.ready) return "carteira da sala indisponível (chave mestra)";
     if (this.wallet.reconciled !== true) return "conferindo a carteira da sala com a blockchain";
@@ -348,10 +351,13 @@ export class PumpRoom {
 
   private async portfolio(l?: Record<string, number>) {
     const led = l ?? (await this.wallet.ledger());
-    const [{ data: open }, { data: today }] = await Promise.all([
+    const [openResult, todayResult] = await Promise.all([
       this.db.from("pump_positions").select("mint,cost_basis_usd,last_value_usd").in("status", ["open", "closing", "exit_stuck"]),
       this.db.from("pump_orders").select("realized_pnl_usd").eq("side", "sell").eq("status", "finalized").gte("created_at", startOfDayBrt().toISOString()),
     ]);
+    if (openResult.error || todayResult.error) throw new Error(`falha ao reconciliar carteira/posições; novas entradas bloqueadas: ${openResult.error?.message ?? todayResult.error?.message}`);
+    const open = openResult.data;
+    const today = todayResult.data;
     const free = led["available:USDC"] ?? 0;
     const withdrawingUsdc = led["withdrawing:USDC"] ?? 0;
     const solValue = ((led["available:SOL"] ?? 0) + (led["withdrawing:SOL"] ?? 0)) * (this.wallet.solUsd ?? 0);
