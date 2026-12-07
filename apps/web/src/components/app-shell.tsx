@@ -18,7 +18,6 @@ import {
   WifiOff,
   type LucideIcon,
   Crosshair,
-  Copy,
   Rocket,
 } from "lucide-react";
 import { Logo } from "./logo";
@@ -32,7 +31,6 @@ const NAV: { href: string; label: string; icon: LucideIcon; mobile?: boolean }[]
   { href: "/mercado", label: "Mercado", icon: Radar, mobile: true },
   { href: "/operacoes", label: "Operações", icon: BriefcaseBusiness, mobile: true },
   { href: "/agentes", label: "Agentes", icon: Network },
-  { href: "/copy", label: "Copy Trader", icon: Copy },
   { href: "/pump", label: "Sala Pump", icon: Rocket },
   { href: "/smart", label: "Smart Money", icon: Crosshair },
   { href: "/carteira", label: "Carteira", icon: Wallet, mobile: true },
@@ -100,26 +98,6 @@ export function AppShell({ displayName, avatarUrl, children }: { displayName: st
             <span title={connError ? `Sem conexão: ${connError}` : "Conectado ao servidor"} className={connError ? "text-[#ff8a95]" : "text-[#1fd17a]"}>
               {connError ? <WifiOff size={16} /> : <Wifi size={16} />}
             </span>
-            <Link
-              href="/copy"
-              onClick={() => cue("nav")}
-              aria-label="Copy Trader"
-              title="Copy Trader"
-              className={`relative h-8 w-8 rounded-lg grid place-items-center border transition-colors ${isActive("/copy") ? "border-[#A8F02E]/60 bg-[#A8F02E]/15 text-[#CFFF6B]" : "border-[#A8F02E]/30 bg-[#A8F02E]/5 text-[#CFFF6B] hover:bg-[#A8F02E]/15"}`}
-            >
-              <Copy size={15} />
-              {copyLive && <span className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-[#1fd17a] ring-2 ring-void animate-pulse" />}
-            </Link>
-            <Link
-              href="/pump"
-              onClick={() => cue("nav")}
-              aria-label="Sala Pump"
-              title="Sala Pump"
-              className={`relative h-8 w-8 rounded-lg grid place-items-center border transition-colors ${isActive("/pump") ? "border-[#A8F02E]/60 bg-[#A8F02E]/15 text-[#CFFF6B]" : "border-[#A8F02E]/30 bg-[#A8F02E]/5 text-[#CFFF6B] hover:bg-[#A8F02E]/15"}`}
-            >
-              <Rocket size={15} />
-              {pumpLive && <span className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-[#1fd17a] ring-2 ring-void animate-pulse" />}
-            </Link>
             <Link href="/alertas" className="relative text-muted hover:text-ink md:hidden" aria-label="Alertas">
               <Bell size={17} />
               {unread > 0 && <span className="absolute -top-1.5 -right-1.5 min-w-4 h-4 px-1 rounded-full bg-[#A8F02E] text-[10px] text-[#06140a] font-semibold grid place-items-center">{unread}</span>}
