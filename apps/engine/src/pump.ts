@@ -133,6 +133,7 @@ export class PumpRoom {
   private aiCache = new Map<string, { at: number; view: NonNullable<Awaited<ReturnType<Analyst["assess"]>>> }>();
   private exitFailures = new Map<string, number>();
   private guardNotice: string | null = null;
+  private guardUnavailable = true;
   private readonly sources = {
     rug: new Source("pump_rugcheck", 2_000, 8_000),
   };
@@ -324,7 +325,8 @@ export class PumpRoom {
     const { data: s } = await this.db.from("settings").select("real_trading_unlocked").limit(1).maybeSingle();
     if (!s?.real_trading_unlocked) return "dinheiro real bloqueado na Carteira";
     const { data: guard, error: guardError } = await this.db.from("pump_equity_guard").select("halted,liquidation_reason,next_target_brl").eq("id", 1).maybeSingle();
-    if (guardError || !guard) return "proteção de patrimônio ainda inicializando";
+    if (guardError || !guard || this.guardUnavailable) return "proteção de patrimônio ainda inicializando";
+    if (this.usdBrl == null || this.usdBrl <= 0) return "cotação USD-BRL indisponível; proteção global aguardando preço confiável";
     if (guard.halted) return "proteção de patrimônio acionada: novas entradas suspensas após perda máxima";
     if (guard.liquidation_reason) return "liquidação global da Sala Pump em andamento";
     if (!this.wallet.ready) return "carteira da sala indisponível (chave mestra)";
@@ -610,6 +612,8 @@ export class PumpRoom {
     const ledger = await this.wallet.ledger();
     const freeUsdc = ledger["available:USDC"] ?? 0;
     const freeSol = ledger["available:SOL"] ?? 0;
+    const solUsd = this.wallet.solUsd;
+    const usdBrl = this.usdBrl;
     let openValueUsd = 0;
     let quotesComplete = true;
     const marked = new Map<string, number>();
@@ -635,17 +639,19 @@ export class PumpRoom {
     }
 
     // Do not move the high-water mark using stale marks or missing FX. Entries remain blocked by entryBlock().
-    if (quotesComplete && this.usdBrl != null && this.usdBrl > 0 && this.wallet.solUsd != null && this.wallet.solUsd > 0) {
-      const equityUsd = freeUsdc + freeSol * this.wallet.solUsd + openValueUsd;
+    if (quotesComplete && usdBrl != null && usdBrl > 0 && solUsd != null && solUsd > 0) {
+      const equityUsd = freeUsdc + freeSol * solUsd + openValueUsd;
       const { data: guardRows, error: guardError } = await this.db.rpc("pump_equity_guard_update", {
         p_user: await this.owner(),
         p_equity_usd: equityUsd,
-        p_usd_brl: this.usdBrl,
+        p_usd_brl: usdBrl,
       });
       if (guardError) {
+        this.guardUnavailable = true;
         this.blocked = "proteção de patrimônio indisponível; novas entradas bloqueadas";
         this.log("error", "Sala Pump: falha ao atualizar proteção de patrimônio", { error: guardError.message });
       } else {
+        this.guardUnavailable = false;
         const guard = Array.isArray(guardRows) ? guardRows[0] : guardRows;
         if (guard?.halted) {
           this.blocked = "proteção de patrimônio acionada: perda máxima de 20%; Sala Pump pausada";
@@ -674,7 +680,7 @@ export class PumpRoom {
           if (!remaining?.length) {
             const finalLedger = await this.wallet.ledger();
             const finalEquity = (finalLedger["available:USDC"] ?? 0) +
-              (finalLedger["available:SOL"] ?? 0) * this.wallet.solUsd;
+              (finalLedger["available:SOL"] ?? 0) * solUsd;
             const { error: completeError } = await this.db.rpc("pump_equity_guard_complete", {
               p_equity_usd: finalEquity,
               p_usd_brl: this.usdBrl,
@@ -695,6 +701,7 @@ export class PumpRoom {
         this.blocked = null;
       }
     } else {
+      this.guardUnavailable = true;
       this.blocked = "aguardando cotações confiáveis de SOL/USD e USD/BRL para proteção global";
     }
 
