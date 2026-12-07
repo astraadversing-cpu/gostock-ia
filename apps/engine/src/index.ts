@@ -314,8 +314,8 @@ loop(() => beat("running"), HEARTBEAT_INTERVAL_MS, "heartbeat");
 loop(processCommands, COMMAND_POLL_MS, "commands");
 // Stage 3: market data (public sources only, no trading)
 loop(() => market.discover(), 180_000, "market.discover");
-setTimeout(() => loop(() => market.snapshot(), 90_000, "market.snapshot"), 15_000);
-setTimeout(() => loop(() => market.checkRisk(), 45_000, "market.risk"), 30_000);
+setTimeout(() => loop(() => market.snapshot(), 120_000, "market.snapshot"), 15_000);
+setTimeout(() => loop(() => market.checkRisk(), 120_000, "market.risk"), 30_000);
 loop(() => market.flushSourceStats([analyst.source, rpc.source, fxSource, ...market.copySources, ...(pump ? pump.sourceList : []), ...(smart.trackerSource ? [smart.trackerSource] : []), ...(jupiter ? [jupiter.source] : [])]), 120_000, "market.sources");
 // Lock-screen notifications (Web Push) for every new alert
 const pusher = new Pusher(supabase, (level, msg, extra) => log(level, msg, extra));
