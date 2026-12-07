@@ -237,8 +237,9 @@ export class Titan {
         return { free: Math.max(0, p.availableUsd), equity: p.equityUsd, openMints: p.openMints };
       },
       recentlyTraded: async (mint, since) => {
-        const { count } = await this.db.from("positions").select("id", { count: "exact", head: true }).neq("mode", "paper").eq("mint", mint).gte("opened_at", since);
-        return (count ?? 0) > 0;
+        const { data } = await this.db.from("positions").select("cost_usd,realized_pnl_usd,closed_at").neq("mode", "paper").eq("mint", mint).eq("status", "closed").gte("closed_at", since);
+        const now = Date.now();
+        return (data ?? []).some((r) => r.closed_at && inCooldown(r.closed_at as string, Number(r.realized_pnl_usd ?? 0), Number(r.cost_usd ?? 0), now));
       },
       record: async (c) => {
         this.stats.analyzed++;
