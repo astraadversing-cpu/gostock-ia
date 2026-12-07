@@ -9,8 +9,8 @@ import { BRL_TARGET, brlTargetDecision } from "./hunter.ts";
 export const PUMP_RULES = {
   /** Pool (liquidity) of at least this, now. */
   minPoolUsd: 30_000,
-  /** Pair at least this old: never a fresh launch. */
-  minPairAgeMin: 60,
+  /** Pair at least 15 minutes old; still requires liquidity, risk and momentum checks. */
+  minPairAgeMin: 15,
   /** Setup A: pool +30% and price +20% in 30 min. Setup B: pool +15% and price +10% in 30 min. */
   groupA: { pool: 0.3, price: 0.2 },
   groupB: { pool: 0.15, price: 0.1 },
