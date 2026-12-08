@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import type { CoreState } from "@gostock/core";
-import { AICore } from "@/components/ai-core";
+import { Bot } from "lucide-react";
 import { AnimatedNumber } from "@/components/animated-number";
 import { useStatus } from "@/components/status-provider";
 import { timeAgo } from "@/components/ui";
@@ -104,9 +104,15 @@ export function PumpHero() {
         )}
       </div>
       {prefs.dashboard.showCore && (
-        <div className="flex flex-col items-center">
-          <AICore state={core} motion={prefs.motion} />
-          <p className="panel-title mt-1 text-center">Pump AI · {state}</p>
+        <div className="w-full sm:w-[420px] shrink-0">
+          <div className="flex items-center gap-2 mb-2">
+            <span className="relative flex h-2.5 w-2.5"><span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-500 opacity-75" /><span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-red-500" /></span>
+            <span className="text-[11px] font-bold tracking-widest text-red-400">AO VIVO</span>
+            <Bot size={16} className="text-[#A8F02E]" />
+            <p className="panel-title">Pump AI · {state}</p>
+          </div>
+          <iframe title="Gráfico ao vivo" className="w-full h-[260px] rounded-xl border border-[#A8F02E]/30" src="https://www.tradingview.com/widgetembed/?symbol=BINANCE%3ASOLUSDT&interval=1&theme=dark&style=1&locale=br&hide_side_toolbar=1&allow_symbol_change=1" />
+          <p className="text-[11px] text-[#1fd17a] mt-2">● IA analisando o mercado em tempo real</p>
         </div>
       )}
     </div>
