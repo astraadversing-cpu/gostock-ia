@@ -17,6 +17,7 @@ export function LoginForm() {
       </label>
       {state.error && <p className="msg-error" role="alert">{state.error}</p>}
       {state.info && <p className="msg-info" role="status">{state.info}</p>}
+      <div className="text-right -mt-1"><a className="text-[12px] text-muted underline underline-offset-4" href="/recuperar-senha">Esqueci minha senha</a></div>
       <button className="btn-primary w-full" disabled={pending}>
         {pending ? "Verificando…" : "Entrar"}
       </button>
