@@ -200,7 +200,7 @@ export const ENTRY_GATES = {
  * Owner rule (dez/2026): only a material net loss triggers a 4 h token quarantine.
  * Small losses do not block a re-entry; profitable exits retain the 2 h cooldown.
  */
-export const EXIT_COOLDOWN = { severeLossPct: 20, afterSevereLossH: 4, afterProfitH: 2 };
+export const EXIT_COOLDOWN = { severeLossPct: 5, afterSevereLossH: 12, afterProfitH: 2 };
 
 /** True while a recently closed token is quarantined. Loss severity is net realized loss / original cost. */
 export function inCooldown(closedAt: string, realizedPnl: number, costBasisUsd: number, now: number): boolean {

@@ -8,30 +8,30 @@ import { BRL_TARGET, brlTargetDecision } from "./hunter.ts";
 /** Fixed rules (the owner wants them fixed and automatic). */
 export const PUMP_RULES = {
   /** Pool (liquidity) of at least this, now. */
-  minPoolUsd: 30_000,
+  minPoolUsd: 50_000,
   /** Pair at least 15 minutes old; still requires liquidity, risk and momentum checks. */
   minPairAgeMin: 15,
   /** Setup A: pool +30% and price +20% in 30 min. Setup B: pool +15% and price +10% in 30 min. */
   groupA: { pool: 0.3, price: 0.2 },
-  groupB: { pool: 0.15, price: 0.1 },
+  groupB: { pool: 0.2, price: 0.15 },
   /** Price more than this above 30 min ago = parabolic, skipped. */
   maxPriceRun30: 3,
   /** Still riding the move: no more than 8% below the 30-min high. */
-  nearHigh: 0.92,
+  nearHigh: 0.96,
   /** Entry needs the conservative (lower-bound) chance of reaching the target first at or above this. */
-  minProbLower: 0.5,
+  minProbLower: 0.6,
   /** Study must have at least this many samples and distinct coins in the group. */
   minStudyN: 100,
   minStudyMints: 20,
   /** Sizes tried, smallest first: share of the room's equity. A bigger size needs a smaller move for US$ 3. */
-  sizeFractions: [0.2, 0.3, 0.4],
+  sizeFractions: [0.1, 0.15, 0.2],
   /** Extra profit targets tried, as a share of the size. Empty: the target is the fixed R$ 5 (owner rule). */
   targetPcts: [] as number[],
   /** Never aim below this: smaller would be eaten by fees. */
   minTargetPct: 0.05,
   minTargetUsd: 0.2,
   minTradeUsd: 5,
-  maxTradeUsd: 60,
+  maxTradeUsd: 10,
   /** Owner rule (dez/2026): one coin at a time (across both rooms, enforced by the engine). */
   maxOpen: 1,
   /** Real round trip (buy then sell back) above this is vetoed. */
@@ -208,8 +208,8 @@ export interface EntryPlan {
  */
 export function pumpSizes(equityUsd: number, freeUsd: number, r = PUMP_RULES): number[] {
   const cap = (v: number) => Math.floor(Math.min(v, freeUsd, r.maxTradeUsd) * 100) / 100;
-  const fromShares = equityUsd < r.smallRoomUsd ? [1, 0.75, 0.5].map((f) => freeUsd * f) : r.sizeFractions.map((f) => equityUsd * f);
-  return [...new Set([...fromShares, 8, 10, 12, 15].map(cap))].filter((v) => v >= r.minTradeUsd).sort((a, b) => a - b);
+  const fromShares = equityUsd < r.smallRoomUsd ? [0.25, 0.35].map((f) => freeUsd * f) : r.sizeFractions.map((f) => equityUsd * f);
+  return [...new Set([...fromShares, 5, 6, 8, 10].map(cap))].filter((v) => v >= r.minTradeUsd).sort((a, b) => a - b);
 }
 
 /**
