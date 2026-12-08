@@ -213,7 +213,7 @@ export const DEFAULT_TRACKING: TrackingRules = {
   dropLiquidityBelow: 5_000,
   dropAfterLowLiqMinutes: 15,
   maxPairAgeHours: 72,
-  maxTracked: 200,
+  maxTracked: 400,
 };
 
 export function isTrackable(s: Snapshot, now: number, r: TrackingRules = DEFAULT_TRACKING): boolean {
