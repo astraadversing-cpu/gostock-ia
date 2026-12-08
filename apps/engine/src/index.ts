@@ -24,7 +24,7 @@ const COMMAND_POLL_MS = 10_000;
 // Emergency load-shedding: pause discovery/analytics, never custody or position exits.
 const PAUSE_MARKET_RESEARCH = process.env.PAUSE_MARKET_RESEARCH !== "false";
 // Load shedding: slow non-critical database polling while preserving position exits and payouts.
-const SAFE_HEARTBEAT_INTERVAL_MS = Math.max(HEARTBEAT_INTERVAL_MS, 60_000);
+const SAFE_HEARTBEAT_INTERVAL_MS = Math.max(HEARTBEAT_INTERVAL_MS, 30_000);
 
 function requireEnv(name: string): string {
   const v = process.env[name];
