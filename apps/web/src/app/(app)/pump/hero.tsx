@@ -111,8 +111,8 @@ export function PumpHero() {
             <Bot size={16} className="text-[#A8F02E]" />
             <p className="panel-title">Pump AI · {state}</p>
           </div>
-          <iframe title="Gráfico ao vivo" className="w-full h-[260px] rounded-xl border border-[#A8F02E]/30" src="https://www.tradingview.com/widgetembed/?symbol=BINANCE%3ASOLUSDT&interval=1&theme=dark&style=1&locale=br&hide_side_toolbar=1&allow_symbol_change=1" />
-          <p className="text-[11px] text-[#1fd17a] mt-2">● IA analisando o mercado em tempo real</p>
+          <iframe title="Gráfico ao vivo" className="w-full h-[260px] rounded-xl border border-[#A8F02E]/30" src="https://dexscreener.com/solana/hmajxxp3ja81jswigf6zgamt79hnzuczrw6i7ljtbonk?embed=1&info=0&theme=dark&chartTheme=dark&chartType=price&trades=1" />
+          <p className="text-[11px] text-[#1fd17a] mt-2">● IA analisando o mercado em tempo real · comentários e trades ao vivo no gráfico</p>
         </div>
       )}
     </div>
