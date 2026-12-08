@@ -135,6 +135,20 @@ async function solanaTrackerToken(mint: string) {
   } catch { return null; }
 }
 
+
+async function holderConcentration(mint: string) {
+  const rpc = process.env.SOLANA_RPC_URL;
+  if (!rpc) return null;
+  try {
+    const call = async (method: string) => { const r = await fetch(rpc, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: [mint] }), signal: AbortSignal.timeout(4000) }); return (await r.json())?.result; };
+    const [largest, supply] = await Promise.all([call("getTokenLargestAccounts"), call("getTokenSupply")]);
+    const total = Number(supply?.value?.uiAmount ?? 0); if (!total) return null;
+    const top = (largest?.value ?? []).map((a: any) => Number(a.uiAmount ?? 0));
+    const pct = (n: number) => Math.round(top.slice(0, n).reduce((a: number, b: number) => a + b, 0) / total * 1000) / 10;
+    return { top1_pct: pct(1), top5_pct: pct(5), top10_pct: pct(10) };
+  } catch { return null; }
+}
+
 export class PumpRoom {
   /** Owner rule (dez/2026): the main room runs exactly this analysis with its own wallet (set by the engine). */
   mainRoom: EntryRoom | null = null;
@@ -480,6 +494,7 @@ export class PumpRoom {
         aiView = overBudget ? null : await this.ai.assess({
         birdeye: await birdeyeOverview(x.mint),
         solana_tracker: await solanaTrackerToken(x.mint),
+        concentracao_holders: await holderConcentration(x.mint),
         contexto: room.key === "pump"
           ? `${room.label}: memecoin com pool já crescendo forte. O objetivo por operação é estimado pelo estudo histórico, mas não existe take-profit fixo individual; a carteira inteira é liquidada nas metas globais progressivas em BRL ou ao atingir drawdown global de 20%. Stop individual -20%; no máximo 90 min. `
           : `${room.label}: memecoin com pool já crescendo forte. Plano: comprar US$ ${pl.sizeUsd.toFixed(2)} e vender tudo automaticamente ao lucrar +US$ ${target.toFixed(2)} líquidos; stop -20%; no máximo 90 min. ` +
