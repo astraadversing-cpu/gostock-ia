@@ -398,7 +398,11 @@ export class PumpRoom {
     if (p.open >= PUMP_RULES.maxOpen) return `${p.open} posições abertas (máximo ${PUMP_RULES.maxOpen})`;
     if (p.free < PUMP_RULES.minTradeUsd) return (l["available:SOL"] ?? 0) > PUMP_RULES.reserveSol + 0.02 ? "convertendo o SOL depositado em USDC" : `saldo livre abaixo de US$ ${PUMP_RULES.minTradeUsd} — deposite na carteira da sala`;
     const startOfDay = p.equity - p.realizedToday;
-    if (p.realizedToday < 0 && -p.realizedToday >= PUMP_RULES.dailyLossPct * startOfDay) return `perda do dia passou de ${Math.round(PUMP_RULES.dailyLossPct * 100)}% (volta amanhã)`;
+    if (p.realizedToday < 0 && -p.realizedToday >= PUMP_RULES.dailyLossPct * startOfDay) {
+      const { data: o } = await this.db.from("app_config").select("value").eq("key", "pump_loss_guard_off_day").maybeSingle();
+      const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
+      if (o?.value !== today) return `perda do dia passou de ${Math.round(PUMP_RULES.dailyLossPct * 100)}% (volta amanhã)`;
+    }
     return null;
   }
 
