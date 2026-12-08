@@ -412,12 +412,12 @@ export class PumpRoom {
     const reserveUsd = Math.max(0, Number(reserveRow?.value ?? 0) || 0);
     const free = Math.max(0, (led["available:USDC"] ?? 0) - reserveUsd);
     const withdrawingUsdc = led["withdrawing:USDC"] ?? 0;
-    const solValue = ((led["available:SOL"] ?? 0) + (led["withdrawing:SOL"] ?? 0)) * (this.wallet.solUsd ?? 0);
+    const solValue = ((led["available:SOL"] ?? 0) + (led["withdrawing:SOL"] ?? 0) + (led["earn:SOL"] ?? 0)) * (this.wallet.solUsd ?? 0);
     const openValue = (open ?? []).reduce((a, r) => a + Number(r.last_value_usd ?? r.cost_basis_usd ?? 0), 0);
     this.openCount = open?.length ?? 0;
     return {
       free,
-      equity: (led["available:USDC"] ?? 0) + withdrawingUsdc + solValue + openValue,
+      equity: (led["available:USDC"] ?? 0) + (led["earn:USDC"] ?? 0) + withdrawingUsdc + solValue + openValue,
       open: open?.length ?? 0,
       openMints: new Set((open ?? []).map((r) => r.mint as string)),
       realizedToday: (today ?? []).reduce((a, r) => a + Number(r.realized_pnl_usd ?? 0), 0),
@@ -710,7 +710,7 @@ export class PumpRoom {
 
     // Do not move the high-water mark using stale marks or missing FX. Entries remain blocked by entryBlock().
     if (quotesComplete && this.wallet.reconciled === true && usdBrl != null && usdBrl > 0 && solUsd != null && solUsd > 0) {
-      const equityUsd = freeUsdc + withdrawingUsdc + (freeSol + withdrawingSol) * solUsd + openValueUsd;
+      const equityUsd = freeUsdc + (ledger["earn:USDC"] ?? 0) + withdrawingUsdc + (freeSol + withdrawingSol + (ledger["earn:SOL"] ?? 0)) * solUsd + openValueUsd;
       const { data: guardRows, error: guardError } = await this.db.rpc("pump_equity_guard_update", {
         p_user: await this.owner(),
         p_equity_usd: equityUsd,
