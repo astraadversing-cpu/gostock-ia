@@ -839,6 +839,16 @@ export class PumpRoom {
         await this.sell({ ...p, last_value_usd: value }, `distribuição confirmada em posição negativa (${Math.round(ret*100)}%): saindo antes do stop máximo`);
         continue;
       }
+      // Anti-oscillation: long sideways position, already positive, no buyer strength
+      // for another leg up -> bank the positive result instead of round-tripping it.
+      if (!isLaura && netPnlUsd > 0 && ageMin >= 40 && peakValue > 0 && value <= peakValue * 0.92 && !healthyDip && !explosive) {
+        await this.sell({ ...p, last_value_usd: value }, `oscilação sem força para novo pico após ${Math.round(ageMin)} min: saindo positivo com +US$ ${netPnlUsd.toFixed(2)}`);
+        continue;
+      }
+      if (!isLaura && netPnlUsd > 0 && ageMin >= 75 && !explosive && (buyShare == null || buyShare < 0.55) && (changeM5 == null || changeM5 <= 2)) {
+        await this.sell({ ...p, last_value_usd: value }, `posição lateral longa sem impulso comprador: travando resultado positivo de +US$ ${netPnlUsd.toFixed(2)}`);
+        continue;
+      }
       if (!isLaura && partials === 0 && usdBrl != null && usdBrl > 0 && netPnlUsd * usdBrl >= PUMP_EXIT.profitTargetBrl) {
         const fraction = explosive ? 0.25 : 0.5;
         await this.sell({ ...p, last_value_usd: value }, `meta inicial de +R$ ${(netPnlUsd * usdBrl).toFixed(2)}: realizando ${Math.round(fraction*100)}%${explosive ? " (boom forte: deixando 75% correr)" : ""} e protegendo o restante`, fraction);
