@@ -42,11 +42,11 @@ const NAV: { href: string; label: string; icon: LucideIcon; mobile?: boolean }[]
 const STATUS_TONE: Record<BotStatus, string> = {
   OFFLINE: "text-[#ff8a95] border-[#ff4d5e]/40",
   STOPPED: "text-muted border-line",
-  "BOT ONLINE": "text-[#C9F59A] border-[#A8F02E]/50",
-  "MONITORING MARKET": "text-[#C9F59A] border-[#A8F02E]/50",
-  "POSITION OPEN": "text-[#C9F59A] border-[#A8F02E]/50",
-  "EXECUTING ORDER": "text-[#C9F59A] border-[#A8F02E]/50",
-  "PROTECTING PROFITS": "text-[#1fd17a] border-[#1fd17a]/50",
+  "BOT ONLINE": "text-[#C9F59A] border-[#ffffff]/50",
+  "MONITORING MARKET": "text-[#C9F59A] border-[#ffffff]/50",
+  "POSITION OPEN": "text-[#C9F59A] border-[#ffffff]/50",
+  "EXECUTING ORDER": "text-[#C9F59A] border-[#ffffff]/50",
+  "PROTECTING PROFITS": "text-[#ffffff] border-[#ffffff]/50",
 };
 
 function Clock() {
@@ -97,12 +97,12 @@ export function AppShell({ displayName, avatarUrl, children }: { displayName: st
           <div className="ml-auto flex items-center gap-3">
             <Clock />
             <button className="hidden md:inline-flex text-muted hover:text-ink" title="Tela cheia" aria-label="Tela cheia" onClick={() => { if (document.fullscreenElement) void document.exitFullscreen(); else void document.documentElement.requestFullscreen(); }}><Maximize size={17} /></button>
-            <span title={connError ? `Sem conexão: ${connError}` : "Conectado ao servidor"} className={connError ? "text-[#ff8a95]" : "text-[#1fd17a]"}>
+            <span title={connError ? `Sem conexão: ${connError}` : "Conectado ao servidor"} className={connError ? "text-[#ff8a95]" : "text-[#ffffff]"}>
               {connError ? <WifiOff size={16} /> : <Wifi size={16} />}
             </span>
             <Link href="/alertas" className="relative text-muted hover:text-ink md:hidden" aria-label="Alertas">
               <Bell size={17} />
-              {unread > 0 && <span className="absolute -top-1.5 -right-1.5 min-w-4 h-4 px-1 rounded-full bg-[#A8F02E] text-[10px] text-[#06140a] font-semibold grid place-items-center">{unread}</span>}
+              {unread > 0 && <span className="absolute -top-1.5 -right-1.5 min-w-4 h-4 px-1 rounded-full bg-[#ffffff] text-[10px] text-[#06140a] font-semibold grid place-items-center">{unread}</span>}
             </Link>
             <button
               onClick={() => {
@@ -147,8 +147,8 @@ export function AppShell({ displayName, avatarUrl, children }: { displayName: st
               >
                 <n.icon size={14} />
                 {n.label}
-                {n.href === "/alertas" && unread > 0 && <span className="ml-0.5 min-w-4 h-4 px-1 rounded-full bg-[#A8F02E] text-[10px] text-[#06140a] font-semibold grid place-items-center">{unread}</span>}
-                {isActive(n.href) && <span className="absolute -bottom-[7px] left-3 right-3 h-[2px] rounded-full bg-[#A8F02E]" />}
+                {n.href === "/alertas" && unread > 0 && <span className="ml-0.5 min-w-4 h-4 px-1 rounded-full bg-[#ffffff] text-[10px] text-[#06140a] font-semibold grid place-items-center">{unread}</span>}
+                {isActive(n.href) && <span className="absolute -bottom-[7px] left-3 right-3 h-[2px] rounded-full bg-[#ffffff]" />}
               </Link>
             ))}
           </div>
@@ -164,7 +164,7 @@ export function AppShell({ displayName, avatarUrl, children }: { displayName: st
       <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 border-t border-line bg-void/95 backdrop-blur pb-[env(safe-area-inset-bottom)]">
         <div className="grid grid-cols-5">
           {NAV.filter((n) => n.mobile).map((n) => (
-            <Link key={n.href} href={n.href} onClick={() => cue("nav")} className={`flex flex-col items-center gap-1 py-2.5 text-[10px] ${isActive(n.href) ? "text-[#CFFF6B]" : "text-muted"}`}>
+            <Link key={n.href} href={n.href} onClick={() => cue("nav")} className={`flex flex-col items-center gap-1 py-2.5 text-[10px] ${isActive(n.href) ? "text-[#ffffff]" : "text-muted"}`}>
               <n.icon size={20} />
               {n.label}
             </Link>
