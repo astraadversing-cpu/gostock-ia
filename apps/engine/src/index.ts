@@ -441,7 +441,7 @@ if (smart.stats.enabled && !PAUSE_MARKET_RESEARCH) {
 } else if (smart.stats.enabled) {
   log("warn", "pesquisa Smart Money pausada temporariamente para aliviar o banco");
 } else {
-  log("warn", "Smart Money desligado: precisa de SOLANA_RPC_URL dedicada");
+  log("warn", "Smart Money desligado por configuração ou sem SOLANA_RPC_URL dedicada");
 }
 // Rendimento: first run 90 s after start (wallet reconciled), then every minute.
 if (earn && wallet.ready) setTimeout(() => loop(() => earn.tick(), 60_000, "earn"), 90_000);
