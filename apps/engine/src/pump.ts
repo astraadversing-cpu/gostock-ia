@@ -704,7 +704,7 @@ export class PumpRoom {
           for (const p of rows) {
             const isLaura = String(p.symbol ?? "").toUpperCase() === LAURA_SYMBOL;
             // Keep LAURA open when a profit milestone is reached; global drawdown protection still applies.
-            if (guard.liquidation_reason === "milestone" && isLaura) continue;
+            if (guard.liquidation_reason === "milestone") continue;
             if (p.status === "open" || p.status === "exit_stuck") await this.sell(p, reason);
           }
           const { data: remaining } = await this.db.from("pump_positions").select("id,symbol,last_value_usd").in("status", ["open", "closing", "exit_stuck"]).neq("symbol", LAURA_SYMBOL);
@@ -773,7 +773,7 @@ export class PumpRoom {
           : `meta global de patrimônio atingida: R$ ${Number(persistedGuard.liquidation_target_brl).toFixed(2)}`;
         for (const p of rows) {
           const isLaura = String(p.symbol ?? "").toUpperCase() === LAURA_SYMBOL;
-          if (persistedGuard.liquidation_reason === "milestone" && isLaura) continue;
+          if (persistedGuard.liquidation_reason === "milestone") continue;
           if (p.status === "open" || p.status === "exit_stuck") await this.sell(p, reason);
         }
         return;
@@ -802,14 +802,26 @@ export class PumpRoom {
       // Hard per-position loss cap in BRL. Include already-realized P&L/fees from this position,
       // convert using the live USD-BRL quote, and close the whole position on the next 5 s manage cycle.
       const netPnlUsd = value - basis + Number(p.realized_pnl_usd ?? 0);
+      const partials = Number(p.partials ?? 0);
+      const peakValue = Math.max(Number(p.peak_value_usd ?? 0), value);
+      // Owner rule (dez/2026): no single profit cap. At +R$3 net, bank half; let the runner
+      // keep riding exceptional moves and exit only on a 15% trailing pullback from its peak.
+      if (!isLaura && partials === 0 && usdBrl != null && usdBrl > 0 && netPnlUsd * usdBrl >= PUMP_EXIT.profitTargetBrl) {
+        await this.sell({ ...p, last_value_usd: value }, `meta inicial de +R$ ${(netPnlUsd * usdBrl).toFixed(2)}: realizando metade e deixando o restante correr com proteção móvel`, 0.5);
+        continue;
+      }
+      if (!isLaura && partials > 0 && peakValue > 0 && value <= peakValue * 0.85 && netPnlUsd > 0) {
+        await this.sell({ ...p, last_value_usd: value }, `proteção móvel: caiu 15% do topo após realizar metade; garantindo lucro de +US$ ${netPnlUsd.toFixed(2)}`);
+        continue;
+      }
       const stopLossUsd = usdBrl != null && usdBrl > 0 ? PUMP_EXIT.stopLossBrl / usdBrl : null;
       if (stopLossUsd != null && netPnlUsd <= -stopLossUsd) {
         const lossBrl = Math.abs(netPnlUsd * usdBrl);
         await this.sell({ ...p, last_value_usd: value }, `stop de perda: prejuízo de R$ ${lossBrl.toFixed(2)} (limite R$ ${PUMP_EXIT.stopLossBrl.toFixed(2)})`);
       } else if (ret <= PUMP_EXIT.stopLoss) {
         await this.sell({ ...p, last_value_usd: value }, `stop percentual de segurança: ${Math.round(ret * 100)}%`);
-      } else if (ageMin >= PUMP_EXIT.maxHoldMin) {
-        await this.sell({ ...p, last_value_usd: value }, `tempo máximo de ${PUMP_EXIT.maxHoldMin} min (${Math.round(ret * 100)}%)`);
+      } else if (ageMin >= (partials > 0 ? 240 : PUMP_EXIT.maxHoldMin)) {
+        await this.sell({ ...p, last_value_usd: value }, `tempo máximo de ${partials > 0 ? 240 : PUMP_EXIT.maxHoldMin} min (${Math.round(ret * 100)}%)`);
       }
     }
   }
