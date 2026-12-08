@@ -814,6 +814,12 @@ export class PumpRoom {
       const peakValue = Math.max(Number(p.peak_value_usd ?? 0), value);
       // Momentum-aware runner: distinguish a healthy dip (buyers + liquidity holding)
       // from distribution (sellers dominating, liquidity leaving, sharp 5m reversal).
+      // Owner rule: exceptional spike lock. Below +R$100 keep momentum config;
+      // at +R$100 net or more, sell everything before a violent reversal.
+      if (!isLaura && usdBrl != null && usdBrl > 0 && netPnlUsd * usdBrl >= 100) {
+        await this.sell({ ...p, last_value_usd: value }, `pico excepcional de +R$ ${(netPnlUsd * usdBrl).toFixed(2)}: vendendo tudo para travar o lucro antes de uma possível despencada`);
+        continue;
+      }
       const flow = flowByMint.get(String(p.mint));
       const buys = Number(flow?.buys_m5 ?? 0), sells = Number(flow?.sells_m5 ?? 0);
       const buyShare = buys + sells > 0 ? buys / (buys + sells) : null;
