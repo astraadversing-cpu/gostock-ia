@@ -8,7 +8,7 @@ import { useStatus } from "@/components/status-provider";
 import { timeAgo } from "@/components/ui";
 
 const usd = (v: number) => `US$ ${v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const tone = (v: number) => (v > 0 ? "text-[#1fd17a]" : v < 0 ? "text-[#ff6b7a]" : "text-muted");
+const tone = (v: number) => (v > 0 ? "text-[#ffffff]" : v < 0 ? "text-[#ff6b7a]" : "text-muted");
 
 /** Live balance of the Sala Pump wallet (its own books) + the room's AI core, like the home screen. */
 export function PumpHero() {
@@ -75,10 +75,10 @@ export function PumpHero() {
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2 flex-wrap">
           <p className="panel-title">Saldo da Sala Pump</p>
-          <span className={`chip !h-5 !text-[10px] ${info?.wallet.reconciled ? "text-[#1fd17a] border-[#1fd17a]/40" : info?.wallet.reconciled === false ? "text-[#ff8a95] border-[#ff8a95]/40" : "text-muted border-line"}`}>
+          <span className={`chip !h-5 !text-[10px] ${info?.wallet.reconciled ? "text-[#ffffff] border-[#ffffff]/40" : info?.wallet.reconciled === false ? "text-[#ff8a95] border-[#ff8a95]/40" : "text-muted border-line"}`}>
             {info?.wallet.reconciled ? "CONFERIDO ON-CHAIN" : info?.wallet.reconciled === false ? "DIVERGENTE" : "CONFERINDO"}
           </span>
-          <span className="chip !h-5 !text-[10px] text-[#CFFF6B] border-[#A8F02E]/40">CARTEIRA SEPARADA</span>
+          <span className="chip !h-5 !text-[10px] text-[#ffffff] border-[#ffffff]/40">CARTEIRA SEPARADA</span>
         </div>
         <p className="mt-2 text-[34px] font-semibold tracking-tight font-mono">{p ? <AnimatedNumber value={total} format={(v) => usd(v)} /> : "—"}</p>
         <p className="text-[13px] text-muted mt-0.5 font-mono">
@@ -97,8 +97,8 @@ export function PumpHero() {
           </div>
         )}
         {info?.thought && (
-          <div className="mt-4 rounded-xl border border-[#A8F02E]/25 bg-[#A8F02E]/5 px-3 py-2.5">
-            <p className="text-[11px] text-[#CFFF6B] tracking-wide">IA DA SALA · {timeAgo(info.thought.at, now)}</p>
+          <div className="mt-4 rounded-xl border border-[#ffffff]/25 bg-[#ffffff]/5 px-3 py-2.5">
+            <p className="text-[11px] text-[#ffffff] tracking-wide">IA DA SALA · {timeAgo(info.thought.at, now)}</p>
             <p className="text-[13px] mt-0.5">{info.thought.text}</p>
           </div>
         )}
@@ -108,11 +108,11 @@ export function PumpHero() {
           <div className="flex items-center gap-2 mb-2">
             <span className="relative flex h-2.5 w-2.5"><span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-500 opacity-75" /><span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-red-500" /></span>
             <span className="text-[11px] font-bold tracking-widest text-red-400">AO VIVO</span>
-            <Bot size={16} className="text-[#A8F02E]" />
+            <Bot size={16} className="text-[#ffffff]" />
             <p className="panel-title">Pump AI · {state}</p>
           </div>
-          <iframe title="Gráfico ao vivo" className="w-full h-[260px] rounded-xl border border-[#A8F02E]/30" src="https://dexscreener.com/solana/hmajxxp3ja81jswigf6zgamt79hnzuczrw6i7ljtbonk?embed=1&info=0&theme=dark&chartTheme=dark&chartType=price&trades=1" />
-          <p className="text-[11px] text-[#1fd17a] mt-2">● IA analisando o mercado em tempo real · comentários e trades ao vivo no gráfico</p>
+          <iframe title="Gráfico ao vivo" className="w-full h-[260px] rounded-xl border border-[#ffffff]/30" src="https://dexscreener.com/solana/hmajxxp3ja81jswigf6zgamt79hnzuczrw6i7ljtbonk?embed=1&info=0&theme=dark&chartTheme=dark&chartType=price&trades=1" />
+          <p className="text-[11px] text-[#ffffff] mt-2">● IA analisando o mercado em tempo real · comentários e trades ao vivo no gráfico</p>
         </div>
       )}
     </div>
