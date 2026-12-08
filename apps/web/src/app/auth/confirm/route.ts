@@ -15,7 +15,8 @@ export async function GET(request: NextRequest) {
   else if (tokenHash && type) await supabase.auth.verifyOtp({ token_hash: tokenHash, type });
 
   const to = request.nextUrl.clone();
-  to.pathname = "/mfa";
+  const next = searchParams.get("next");
+  to.pathname = type === "recovery" && next === "/redefinir-senha" ? "/redefinir-senha" : "/mfa";
   to.search = "";
   return NextResponse.redirect(to);
 }
