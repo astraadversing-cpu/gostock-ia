@@ -108,7 +108,7 @@ export class MarketCollector {
       .order("volume_m5", { ascending: false, nullsFirst: false })
       .order("volume_h1", { ascending: false, nullsFirst: false })
       .order("liquidity_usd", { ascending: false, nullsFirst: false })
-      .limit(120);
+      .limit(200);
 
     const trackedSet = new Map((tracked ?? []).map((t) => [t.mint as string, t.low_liq_since as string | null]));
     const mints = [...new Set([...trackedSet.keys(), ...pinned, ...(candidates ?? []).map((c) => c.mint as string)])];
