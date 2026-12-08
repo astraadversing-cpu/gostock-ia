@@ -780,6 +780,14 @@ export class PumpRoom {
       }
     }
 
+    const flowByMint = new Map<string, Record<string, unknown>>();
+    if (rows.length) {
+      const { data: flowRows } = await this.db.from("tokens")
+        .select("mint,change_m5,change_h1,buys_m5,sells_m5,volume_m5,liquidity_usd,snapshot_at")
+        .in("mint", rows.map((p) => p.mint as string));
+      for (const r of flowRows ?? []) flowByMint.set(String(r.mint), r as Record<string, unknown>);
+    }
+
     // LAURA has a one-off gross proceeds target of R$100; all other positions retain the normal Pump exits.
     // Hard stop-loss and max-hold protections remain active for every token, including LAURA.
     for (const p of rows) {
@@ -804,14 +812,35 @@ export class PumpRoom {
       const netPnlUsd = value - basis + Number(p.realized_pnl_usd ?? 0);
       const partials = Number(p.partials ?? 0);
       const peakValue = Math.max(Number(p.peak_value_usd ?? 0), value);
-      // Owner rule (dez/2026): no single profit cap. At +R$3 net, bank half; let the runner
-      // keep riding exceptional moves and exit only on a 15% trailing pullback from its peak.
-      if (!isLaura && partials === 0 && usdBrl != null && usdBrl > 0 && netPnlUsd * usdBrl >= PUMP_EXIT.profitTargetBrl) {
-        await this.sell({ ...p, last_value_usd: value }, `meta inicial de +R$ ${(netPnlUsd * usdBrl).toFixed(2)}: realizando metade e deixando o restante correr com proteção móvel`, 0.5);
+      // Momentum-aware runner: distinguish a healthy dip (buyers + liquidity holding)
+      // from distribution (sellers dominating, liquidity leaving, sharp 5m reversal).
+      const flow = flowByMint.get(String(p.mint));
+      const buys = Number(flow?.buys_m5 ?? 0), sells = Number(flow?.sells_m5 ?? 0);
+      const buyShare = buys + sells > 0 ? buys / (buys + sells) : null;
+      const changeM5 = flow?.change_m5 == null ? null : Number(flow.change_m5);
+      const liqNow = flow?.liquidity_usd == null ? null : Number(flow.liquidity_usd);
+      const liqEntry = Number(p.entry_liquidity_usd ?? 0);
+      const liqRatio = liqNow != null && liqEntry > 0 ? liqNow / liqEntry : null;
+      const explosive = buyShare != null && buyShare >= 0.65 && changeM5 != null && changeM5 >= 15 && (liqRatio == null || liqRatio >= 1);
+      const healthyDip = buyShare != null && buyShare >= 0.55 && (liqRatio == null || liqRatio >= 0.95) && (changeM5 == null || changeM5 >= -8);
+      const distribution = (buyShare != null && buyShare <= 0.42 && changeM5 != null && changeM5 <= -5) ||
+        (liqRatio != null && liqRatio <= 0.85) || (changeM5 != null && changeM5 <= -18 && buyShare != null && buyShare < 0.5);
+      if (!isLaura && distribution && netPnlUsd > 0 && peakValue > 0 && value <= peakValue * 0.93) {
+        await this.sell({ ...p, last_value_usd: value }, `distribuição detectada (compradores ${buyShare == null ? "?" : Math.round(buyShare*100)}%, 5m ${changeM5?.toFixed(1) ?? "?"}%, liquidez ${liqRatio == null ? "?" : Math.round(liqRatio*100)+"% da entrada"}): garantindo lucro antes da queda maior`);
         continue;
       }
-      if (!isLaura && partials > 0 && peakValue > 0 && value <= peakValue * 0.85 && netPnlUsd > 0) {
-        await this.sell({ ...p, last_value_usd: value }, `proteção móvel: caiu 15% do topo após realizar metade; garantindo lucro de +US$ ${netPnlUsd.toFixed(2)}`);
+      if (!isLaura && distribution && ret <= -0.10) {
+        await this.sell({ ...p, last_value_usd: value }, `distribuição confirmada em posição negativa (${Math.round(ret*100)}%): saindo antes do stop máximo`);
+        continue;
+      }
+      if (!isLaura && partials === 0 && usdBrl != null && usdBrl > 0 && netPnlUsd * usdBrl >= PUMP_EXIT.profitTargetBrl) {
+        const fraction = explosive ? 0.25 : 0.5;
+        await this.sell({ ...p, last_value_usd: value }, `meta inicial de +R$ ${(netPnlUsd * usdBrl).toFixed(2)}: realizando ${Math.round(fraction*100)}%${explosive ? " (boom forte: deixando 75% correr)" : ""} e protegendo o restante`, fraction);
+        continue;
+      }
+      const trail = explosive ? 0.25 : healthyDip ? 0.22 : 0.15;
+      if (!isLaura && partials > 0 && peakValue > 0 && value <= peakValue * (1 - trail) && netPnlUsd > 0) {
+        await this.sell({ ...p, last_value_usd: value }, `proteção móvel de ${Math.round(trail*100)}%: força compradora/liquidez não sustentou mais o topo; garantindo lucro de +US$ ${netPnlUsd.toFixed(2)}`);
         continue;
       }
       const stopLossUsd = usdBrl != null && usdBrl > 0 ? PUMP_EXIT.stopLossBrl / usdBrl : null;
