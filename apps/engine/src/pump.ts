@@ -149,6 +149,18 @@ async function holderConcentration(mint: string) {
   } catch { return null; }
 }
 
+
+async function lunarCrushSentiment(symbol: string) {
+  const key = process.env.LUNARCRUSH_API_KEY;
+  if (!key || !symbol) return null;
+  try {
+    const r = await fetch(`https://lunarcrush.com/api4/public/coins/${encodeURIComponent(symbol)}/v1`, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(4000) });
+    if (!r.ok) return null;
+    const j: any = await r.json(); const d = j?.data ?? {};
+    return { galaxy_score: d.galaxy_score ?? null, alt_rank: d.alt_rank ?? null, sentimento: d.sentiment ?? null, mencoes_24h: d.interactions_24h ?? null };
+  } catch { return null; }
+}
+
 export class PumpRoom {
   /** Owner rule (dez/2026): the main room runs exactly this analysis with its own wallet (set by the engine). */
   mainRoom: EntryRoom | null = null;
@@ -495,6 +507,7 @@ export class PumpRoom {
         birdeye: await birdeyeOverview(x.mint),
         solana_tracker: await solanaTrackerToken(x.mint),
         concentracao_holders: await holderConcentration(x.mint),
+        sentimento_social: await lunarCrushSentiment(x.symbol),
         contexto: room.key === "pump"
           ? `${room.label}: memecoin com pool já crescendo forte. O objetivo por operação é estimado pelo estudo histórico, mas não existe take-profit fixo individual; a carteira inteira é liquidada nas metas globais progressivas em BRL ou ao atingir drawdown global de 20%. Stop individual -20%; no máximo 90 min. `
           : `${room.label}: memecoin com pool já crescendo forte. Plano: comprar US$ ${pl.sizeUsd.toFixed(2)} e vender tudo automaticamente ao lucrar +US$ ${target.toFixed(2)} líquidos; stop -20%; no máximo 90 min. ` +
