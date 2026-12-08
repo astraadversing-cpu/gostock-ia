@@ -9,6 +9,7 @@ import {
   BriefcaseBusiness,
   LayoutDashboard,
   LogOut,
+  Maximize,
   Network,
   OctagonX,
   Radar,
@@ -95,6 +96,7 @@ export function AppShell({ displayName, avatarUrl, children }: { displayName: st
           </span>
           <div className="ml-auto flex items-center gap-3">
             <Clock />
+            <button className="hidden md:inline-flex text-muted hover:text-ink" title="Tela cheia" aria-label="Tela cheia" onClick={() => { if (document.fullscreenElement) void document.exitFullscreen(); else void document.documentElement.requestFullscreen(); }}><Maximize size={17} /></button>
             <span title={connError ? `Sem conexão: ${connError}` : "Conectado ao servidor"} className={connError ? "text-[#ff8a95]" : "text-[#1fd17a]"}>
               {connError ? <WifiOff size={16} /> : <Wifi size={16} />}
             </span>
