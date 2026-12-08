@@ -111,6 +111,18 @@ export interface RoomBuy {
   graduated: boolean;
 }
 
+
+async function birdeyeOverview(mint: string) {
+  const key = process.env.BIRDEYE_API_KEY;
+  if (!key) return null;
+  try {
+    const r = await fetch(`https://public-api.birdeye.so/defi/token_overview?address=${mint}`, { headers: { "X-API-KEY": key, "x-chain": "solana" }, signal: AbortSignal.timeout(4000) });
+    if (!r.ok) return null;
+    const j: any = await r.json(); const d = j?.data ?? {};
+    return { liquidez_usd: d.liquidity ?? null, holders: d.holder ?? null, preco_usd: d.price ?? null, volume_24h_usd: d.v24hUSD ?? null, trades_24h: d.trade24h ?? null };
+  } catch { return null; }
+}
+
 export class PumpRoom {
   /** Owner rule (dez/2026): the main room runs exactly this analysis with its own wallet (set by the engine). */
   mainRoom: EntryRoom | null = null;
@@ -454,6 +466,7 @@ export class PumpRoom {
       else {
         overBudget = !this.ai.budgetOk();
         aiView = overBudget ? null : await this.ai.assess({
+        birdeye: await birdeyeOverview(x.mint),
         contexto: room.key === "pump"
           ? `${room.label}: memecoin com pool já crescendo forte. O objetivo por operação é estimado pelo estudo histórico, mas não existe take-profit fixo individual; a carteira inteira é liquidada nas metas globais progressivas em BRL ou ao atingir drawdown global de 20%. Stop individual -20%; no máximo 90 min. `
           : `${room.label}: memecoin com pool já crescendo forte. Plano: comprar US$ ${pl.sizeUsd.toFixed(2)} e vender tudo automaticamente ao lucrar +US$ ${target.toFixed(2)} líquidos; stop -20%; no máximo 90 min. ` +
