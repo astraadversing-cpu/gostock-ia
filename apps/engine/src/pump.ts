@@ -123,6 +123,18 @@ async function birdeyeOverview(mint: string) {
   } catch { return null; }
 }
 
+
+async function solanaTrackerToken(mint: string) {
+  const key = process.env.SOLANA_TRACKER_API_KEY;
+  if (!key) return null;
+  try {
+    const r = await fetch(`https://data.solanatracker.io/tokens/${mint}`, { headers: { "x-api-key": key }, signal: AbortSignal.timeout(4000) });
+    if (!r.ok) return null;
+    const j: any = await r.json(); const p = j?.pools?.[0] ?? {}; const t = j?.token ?? {};
+    return { liquidez_usd: p.liquidity?.usd ?? null, holders: j?.holders ?? null, preco_usd: p.price?.usd ?? null, risco: t.risk ?? null };
+  } catch { return null; }
+}
+
 export class PumpRoom {
   /** Owner rule (dez/2026): the main room runs exactly this analysis with its own wallet (set by the engine). */
   mainRoom: EntryRoom | null = null;
@@ -467,6 +479,7 @@ export class PumpRoom {
         overBudget = !this.ai.budgetOk();
         aiView = overBudget ? null : await this.ai.assess({
         birdeye: await birdeyeOverview(x.mint),
+        solana_tracker: await solanaTrackerToken(x.mint),
         contexto: room.key === "pump"
           ? `${room.label}: memecoin com pool já crescendo forte. O objetivo por operação é estimado pelo estudo histórico, mas não existe take-profit fixo individual; a carteira inteira é liquidada nas metas globais progressivas em BRL ou ao atingir drawdown global de 20%. Stop individual -20%; no máximo 90 min. `
           : `${room.label}: memecoin com pool já crescendo forte. Plano: comprar US$ ${pl.sizeUsd.toFixed(2)} e vender tudo automaticamente ao lucrar +US$ ${target.toFixed(2)} líquidos; stop -20%; no máximo 90 min. ` +
