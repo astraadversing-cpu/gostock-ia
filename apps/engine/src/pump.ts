@@ -358,14 +358,16 @@ export class PumpRoom {
       this.db.from("pump_positions").select("mint,cost_basis_usd,last_value_usd").in("status", ["open", "closing", "exit_stuck"]),
       this.db.from("pump_orders").select("realized_pnl_usd").eq("side", "sell").eq("status", "finalized").gte("created_at", startOfDayBrt().toISOString()),
     ]);
-    const free = led["available:USDC"] ?? 0;
+    const { data: reserveRow } = await this.db.from("app_config").select("value").eq("key", "pump_reserve_usd").maybeSingle();
+    const reserveUsd = Math.max(0, Number(reserveRow?.value ?? 0) || 0);
+    const free = Math.max(0, (led["available:USDC"] ?? 0) - reserveUsd);
     const withdrawingUsdc = led["withdrawing:USDC"] ?? 0;
     const solValue = ((led["available:SOL"] ?? 0) + (led["withdrawing:SOL"] ?? 0)) * (this.wallet.solUsd ?? 0);
     const openValue = (open ?? []).reduce((a, r) => a + Number(r.last_value_usd ?? r.cost_basis_usd ?? 0), 0);
     this.openCount = open?.length ?? 0;
     return {
       free,
-      equity: free + withdrawingUsdc + solValue + openValue,
+      equity: (led["available:USDC"] ?? 0) + withdrawingUsdc + solValue + openValue,
       open: open?.length ?? 0,
       openMints: new Set((open ?? []).map((r) => r.mint as string)),
       realizedToday: (today ?? []).reduce((a, r) => a + Number(r.realized_pnl_usd ?? 0), 0),
@@ -937,6 +939,11 @@ export class PumpRoom {
         `venda ${sym}`,
       );
       const realized = gross - (feeUsd ?? 0);
+      if (realized > 0) {
+        const { data: reserveRow } = await this.db.from("app_config").select("value").eq("key", "pump_reserve_usd").maybeSingle();
+        const reserveUsd = Math.max(0, Number(reserveRow?.value ?? 0) || 0) + realized * 0.30;
+        await this.db.from("app_config").upsert({ key: "pump_reserve_usd", value: reserveUsd.toFixed(6), updated_at: new Date().toISOString() }, { onConflict: "key" });
+      }
       const total = Number(p.realized_pnl_usd ?? 0) + realized;
       await this.db.from("pump_orders").update({ status: "finalized", actual_out: got, expected_out: got, fee_sol: -fill.solDelta, fee_usd: feeUsd, realized_pnl_usd: realized, finalized_at: new Date().toISOString() }).eq("id", order.id);
       if (partial && remaining > 0n) {
