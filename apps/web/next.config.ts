@@ -11,6 +11,7 @@ const csp = [
   `img-src 'self' data: blob: https://${supabaseHost}`,
   "font-src 'self' data:",
   `connect-src 'self' https://${supabaseHost} wss://${supabaseHost}`,
+  "frame-src https://dexscreener.com https://www.tradingview.com",
   "frame-ancestors 'none'",
   "base-uri 'self'",
   "form-action 'self'",
