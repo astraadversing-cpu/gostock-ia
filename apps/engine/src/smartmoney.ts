@@ -81,10 +81,10 @@ export class SmartMoney {
     this.market = market;
     this.ai = ai;
     this.log = log;
-    this.stats.enabled = rpc.isDedicated;
+    this.stats.enabled = rpc.isDedicated && process.env.SMART_MONEY_ENABLED !== "false";
     const key = process.env.SOLANA_TRACKER_API_KEY?.trim();
-    this.tracker = key ? new Source("solanatracker", 400, 20_000, { "x-api-key": key }) : null;
-    if (!key) this.stats.leadersError = "SOLANA_TRACKER_API_KEY ausente";
+    this.tracker = this.stats.enabled && key ? new Source("solanatracker", 400, 20_000, { "x-api-key": key }) : null;
+    if (this.stats.enabled && !key) this.stats.leadersError = "SOLANA_TRACKER_API_KEY ausente";
   }
 
   get trackerSource() {
