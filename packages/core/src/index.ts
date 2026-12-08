@@ -1,7 +1,7 @@
 // Shared domain logic for GoStock.IA (web + engine).
 // Everything here is pure and side-effect free so it can be unit-tested.
 
-export const WORKER_STALE_AFTER_MS = 60_000;
+export const WORKER_STALE_AFTER_MS = 90_000;
 export const HEARTBEAT_INTERVAL_MS = 15_000;
 
 export type TradingMode = "paper" | "assisted" | "autonomous";
