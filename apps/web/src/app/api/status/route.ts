@@ -9,7 +9,7 @@ export async function GET() {
   if (gate !== "ok") return NextResponse.json({ error: "acesso negado" }, { status: 401 });
 
   const [hb, settings, alerts, unread, commands, approvals, balances, wallet, positions, activity, pumpBal, pumpPos, pumpSet] = await Promise.all([
-    supabase.from("worker_heartbeats").select("*").order("last_seen", { ascending: false }).limit(1).maybeSingle(),
+    supabase.from("worker_heartbeats").select("*").eq("worker_id", "engine-1").order("last_seen", { ascending: false }).limit(1).maybeSingle(),
     supabase.from("settings").select("mode,trading_enabled,real_trading_unlocked").maybeSingle(),
     supabase.from("alerts").select("id,level,type,title,body,data,created_at,read_at").order("created_at", { ascending: false }).limit(10),
     supabase.from("alerts").select("id", { count: "exact", head: true }).is("read_at", null),
