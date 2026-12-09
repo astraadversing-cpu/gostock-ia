@@ -71,6 +71,7 @@ export async function GET() {
             availableSol: pbal("available", "SOL"),
             withdrawingUsdc: pbal("withdrawing", "USDC"),
             withdrawingSol: pbal("withdrawing", "SOL"),
+            earnUsdc: pbal("earn", "USDC"),
             positionsCostUsd: pbal("positions", "USDC"),
             positionsValueUsd: pumpOpen.reduce((a, p) => a + Number(p.last_value_usd ?? p.cost_basis_usd ?? 0), 0),
             openPositions: pumpOpen.length,
