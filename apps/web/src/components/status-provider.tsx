@@ -50,6 +50,7 @@ export interface PumpSummary {
   availableSol: number;
   withdrawingUsdc: number;
   withdrawingSol: number;
+  earnUsdc?: number;
   positionsCostUsd: number;
   positionsValueUsd: number;
   openPositions: number;
