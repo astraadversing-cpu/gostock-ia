@@ -46,7 +46,7 @@ export async function requestPumpWithdrawal(_p: ActionState, form: FormData): Pr
 
   const { data: heartbeat } = await supabase
     .from("worker_heartbeats")
-    .select("info,last_seen")
+    .select("info,last_seen").eq("worker_id", "engine-1")
     .order("last_seen", { ascending: false })
     .limit(1)
     .maybeSingle();

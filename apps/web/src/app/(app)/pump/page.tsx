@@ -38,7 +38,7 @@ export default async function PumpPage() {
     supabase.from("pump_deposits").select("id,asset,amount,detected_at").order("detected_at", { ascending: false }).limit(5),
     supabase.from("settings").select("real_trading_unlocked").maybeSingle(),
     supabase.from("pump_study").select("at,result").maybeSingle(),
-    supabase.from("worker_heartbeats").select("info,last_seen").order("last_seen", { ascending: false }).limit(1).maybeSingle(),
+    supabase.from("worker_heartbeats").select("info,last_seen").eq("worker_id", "engine-1").order("last_seen", { ascending: false }).limit(1).maybeSingle(),
   ]);
   const info = (hb?.info ?? {}) as WorkerInfo;
   const usdBrl = info.fx?.usd_brl ?? null;
