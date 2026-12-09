@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import type { CoreState } from "@gostock/core";
-import { Bot } from "lucide-react";
+import { AICore } from "@/components/ai-core";
 import { AnimatedNumber } from "@/components/animated-number";
 import { useStatus } from "@/components/status-provider";
 import { timeAgo } from "@/components/ui";
@@ -20,7 +20,7 @@ export function PumpHero() {
   const brl = fx?.usd_brl ?? null;
 
   const sol = p ? p.availableSol + p.withdrawingSol : 0;
-  const total = p ? p.availableUsdc + p.withdrawingUsdc + p.positionsValueUsd + (solUsd != null ? sol * solUsd : 0) : 0;
+  const total = p ? p.availableUsdc + (p.earnUsdc ?? 0) + p.withdrawingUsdc + p.positionsValueUsd + (solUsd != null ? sol * solUsd : 0) : 0;
   const unrealized = p ? p.positionsValueUsd - p.positionsCostUsd : 0;
   const previousTrend = useRef<{ total: number; direction: "up" | "down" | "flat" } | null>(null);
 
@@ -64,6 +64,7 @@ export function PumpHero() {
   const tiles: [string, string, string?, string?][] = p
     ? [
         ["Livre para operar", `${p.availableUsdc.toFixed(2)} USDC`, brl != null ? `R$ ${(p.availableUsdc * brl).toFixed(2)}` : undefined],
+        ["No Earn", usd(p.earnUsdc ?? 0)],
         ["Em posições", usd(p.positionsValueUsd), `${p.openPositions} aberta(s)`],
         ["SOL (taxas)", `${p.availableSol.toFixed(4)} SOL`, solUsd != null ? usd(p.availableSol * solUsd) : undefined],
         ["Resultado realizado", usd(p.realizedUsd), p.openPositions ? `não realizado ${unrealized >= 0 ? "+" : "−"}${usd(Math.abs(unrealized))}` : undefined, tone(p.realizedUsd)],
@@ -104,15 +105,9 @@ export function PumpHero() {
         )}
       </div>
       {prefs.dashboard.showCore && (
-        <div className="w-full sm:w-[420px] shrink-0">
-          <div className="flex items-center gap-2 mb-2">
-            <span className="relative flex h-2.5 w-2.5"><span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-500 opacity-75" /><span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-red-500" /></span>
-            <span className="text-[11px] font-bold tracking-widest text-red-400">AO VIVO</span>
-            <Bot size={16} className="text-[#ffffff]" />
-            <p className="panel-title">Pump AI · {state}</p>
-          </div>
-          <iframe title="Gráfico ao vivo" className="w-full h-[260px] rounded-xl border border-[#ffffff]/30" src="https://dexscreener.com/solana/hmajxxp3ja81jswigf6zgamt79hnzuczrw6i7ljtbonk?embed=1&info=0&theme=dark&chartTheme=dark&chartType=price&trades=1" />
-          <p className="text-[11px] text-[#ffffff] mt-2">● IA analisando o mercado em tempo real · comentários e trades ao vivo no gráfico</p>
+        <div className="flex flex-col items-center">
+          <AICore state={core} motion={prefs.motion} />
+          <p className="panel-title mt-1 text-center">Pump AI · {state}</p>
         </div>
       )}
     </div>
