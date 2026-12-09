@@ -54,7 +54,7 @@ export default async function CopyTraderPage() {
       .order("opened_at", { ascending: false })
       .limit(60),
     supabase.from("agent_events").select("id,subject,payload,created_at").eq("agent", "copy_trader").eq("type", "copy.skipped").order("created_at", { ascending: false }).limit(15),
-    supabase.from("worker_heartbeats").select("info").order("last_seen", { ascending: false }).limit(1).maybeSingle(),
+    supabase.from("worker_heartbeats").select("info").eq("worker_id", "engine-1").order("last_seen", { ascending: false }).limit(1).maybeSingle(),
   ]);
   const s = (hb?.info as WorkerInfo | undefined)?.smart;
   const pos = (positions ?? []) as unknown as Pos[];
