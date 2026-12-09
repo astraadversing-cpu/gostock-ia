@@ -1146,9 +1146,18 @@ export class PumpRoom {
     await this.db.from("pump_positions").update({ status: "open" }).eq("status", "closing");
   }
 
-  /** Keeps the analysis feed small: 3 days of history. */
+  /** Keeps the analysis feed small: 3 days of history, deleted in small batches so the cleanup
+   * itself never becomes the heavy query that overloads the database. */
   async pruneHistory() {
-    await this.db.from("pump_candidates").delete().lt("created_at", new Date(Date.now() - 3 * 86_400_000).toISOString());
+    const cutoff = new Date(Date.now() - 3 * 86_400_000).toISOString();
+    for (let batch = 0; batch < 10; batch++) {
+      const { data, error } = await this.db.from("pump_candidates").select("id").lt("created_at", cutoff).limit(1000);
+      if (error) throw new Error(`pump.prune: ${error.message}`);
+      if (!data?.length) return;
+      const { error: delError } = await this.db.from("pump_candidates").delete().in("id", data.map((r) => r.id));
+      if (delError) throw new Error(`pump.prune: ${delError.message}`);
+      if (data.length < 1000) return;
+    }
   }
 }
 
