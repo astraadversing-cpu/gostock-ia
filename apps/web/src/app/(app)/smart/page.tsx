@@ -28,7 +28,7 @@ export default async function SmartMoneyPage() {
       .limit(80),
     supabase.from("smart_buys").select("id,wallet,mint,symbol,sol_spent,at").eq("side", "buy").order("at", { ascending: false }).limit(30),
     supabase.from("smart_scans").select("mint,symbol,scanned_at,early_buyers,detail").order("scanned_at", { ascending: false }).limit(10),
-    supabase.from("worker_heartbeats").select("info").order("last_seen", { ascending: false }).limit(1).maybeSingle(),
+    supabase.from("worker_heartbeats").select("info").eq("worker_id", "engine-1").order("last_seen", { ascending: false }).limit(1).maybeSingle(),
   ]);
   const s = (hb?.info as WorkerInfo | undefined)?.smart;
   const order = { watch: 0, candidate: 1, rejected: 2 } as Record<string, number>;
