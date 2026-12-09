@@ -752,7 +752,7 @@ export class PumpRoom {
             : `meta global de patrimônio atingida: R$ ${Number(guard.liquidation_target_brl).toFixed(2)}`;
           if (this.guardNotice !== guard.liquidation_reason) {
             this.guardNotice = guard.liquidation_reason;
-            await this.alert(guard.liquidation_reason === "drawdown" ? "critical" : "success", "EQUITY_LIQUIDATION", "LIQUIDAÇÃO GLOBAL DA SALA PUMP", reason + ". Encerrando todas as posições da carteira da Sala Pump.", {
+            await this.alert(guard.liquidation_reason === "drawdown" ? "critical" : "success", "EQUITY_LIQUIDATION", guard.liquidation_reason === "drawdown" ? "LIQUIDAÇÃO GLOBAL DA SALA PUMP" : "META GLOBAL DA SALA PUMP", reason + (guard.liquidation_reason === "drawdown" ? ". Encerrando todas as posições da carteira da Sala Pump." : ". Operações continuam; avançando para a próxima meta."), {
               reason: guard.liquidation_reason,
               equity_usd: equityUsd,
               equity_brl: equityUsd * this.usdBrl,
@@ -768,13 +768,16 @@ export class PumpRoom {
             if (p.status === "open" || p.status === "exit_stuck") await this.sell(p, reason);
           }
           const { data: remaining } = await this.db.from("pump_positions").select("id,symbol,last_value_usd").in("status", ["open", "closing", "exit_stuck"]).neq("symbol", LAURA_SYMBOL);
-          if (!remaining?.length) {
+          // A milestone (including one crossed by a deposit) never sells or blocks the room:
+          // complete it immediately and advance the target from the true total equity.
+          if (guard.liquidation_reason === "milestone" || !remaining?.length) {
             const finalLedger = await this.wallet.ledger();
             const lauraValueUsd = rows.filter((p) => String(p.symbol ?? "").toUpperCase() === LAURA_SYMBOL && (p.status === "open" || p.status === "exit_stuck"))
               .reduce((sum, p) => sum + Number(marked.get(String(p.id)) ?? p.last_value_usd ?? 0), 0);
-            const finalEquity = (finalLedger["available:USDC"] ?? 0) +
+            const finalEquity = guard.liquidation_reason === "milestone" ? equityUsd :
+              (finalLedger["available:USDC"] ?? 0) + (finalLedger["earn:USDC"] ?? 0) +
               (finalLedger["withdrawing:USDC"] ?? 0) +
-              ((finalLedger["available:SOL"] ?? 0) + (finalLedger["withdrawing:SOL"] ?? 0)) * solUsd + lauraValueUsd;
+              ((finalLedger["available:SOL"] ?? 0) + (finalLedger["withdrawing:SOL"] ?? 0) + (finalLedger["earn:SOL"] ?? 0)) * solUsd + lauraValueUsd;
             const { error: completeError } = await this.db.rpc("pump_equity_guard_complete", {
               p_equity_usd: finalEquity,
               p_usd_brl: usdBrl,
@@ -788,7 +791,7 @@ export class PumpRoom {
                 ? finalEquity * usdBrl
                 : Number(guard.peak_equity_brl),
               next_target_brl: guard.liquidation_reason === "milestone"
-                ? (Math.floor(finalEquity * solUsd * usdBrl / 10) + 1) * 10
+                ? (Math.floor(finalEquity * usdBrl / 10) + 1) * 10
                 : Number(guard.next_target_brl),
               drawdown_trigger_brl: (guard.liquidation_reason === "drawdown"
                 ? finalEquity * usdBrl
@@ -801,7 +804,7 @@ export class PumpRoom {
               this.think("Proteção global concluída. Pico de referência reiniciado após a liquidação; Sala Pump retomará automaticamente.");
             } else {
               this.blocked = null;
-              this.think(`Meta global concluída. Próxima meta: R$ ${(Math.floor(finalEquity * solUsd * usdBrl / 10) + 1) * 10}.`);
+              this.think(`Meta global concluída. Próxima meta: R$ ${(Math.floor(finalEquity * usdBrl / 10) + 1) * 10}.`);
             }
           }
           return;
