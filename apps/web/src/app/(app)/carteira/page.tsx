@@ -32,7 +32,7 @@ export default async function WalletPage() {
     supabase.from("withdrawals").select("id,asset,amount,fee,status,destination,signature,error,requested_at,kind").order("requested_at", { ascending: false }).limit(20),
     supabase.from("balances").select("account,asset,amount"),
     supabase.from("settings").select("real_trading_unlocked,mode,trading_enabled").single(),
-    supabase.from("worker_heartbeats").select("info,last_seen").order("last_seen", { ascending: false }).limit(1).maybeSingle(),
+    supabase.from("worker_heartbeats").select("info,last_seen").eq("worker_id", "engine-1").order("last_seen", { ascending: false }).limit(1).maybeSingle(),
     supabase.rpc("get_yield_all"),
   ]);
   // Rendimento of BOTH wallets summed (owner request): a loss in one room is discounted from the other's profit.
