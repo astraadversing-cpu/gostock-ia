@@ -1,5 +1,5 @@
 import QRCode from "qrcode";
-import { ArrowDownToLine, History, Lock } from "lucide-react";
+import { ArrowDownToLine, ArrowUpFromLine, CalendarDays, History, Lock } from "lucide-react";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { Empty, PageHeader, Panel, fmtDateTime } from "@/components/ui";
 import { createSupabaseServer } from "@/lib/supabase/server";
@@ -11,6 +11,9 @@ export const dynamic = "force-dynamic";
 // Compra/venda/ordens suspensas; saque travado até a data abaixo.
 // A tela mostra UM único valor: o total guardado. Sem saldo livre/Earn separados.
 const VAULT_UNLOCK_LABEL = "4 de abril de 2027";
+const MIN_DEPOSIT_BRL = 700;
+const MONTHS: [number, number][] = [[2026, 11], [2027, 0], [2027, 1], [2027, 2], [2027, 3]];
+const MONTH_NAMES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
 
 const n = (v: unknown) => {
   const x = Number(v);
@@ -68,7 +71,7 @@ export default async function VaultPage() {
               <p className="font-mono text-[12px] break-all text-center">{depositWallet.address}</p>
               <CopyAddress address={depositWallet.address} />
               <p className="text-[12px] text-muted">
-                Rede <b>Solana</b>. Envie USDC (dólar digital) e/ou SOL. Tudo que entrar soma no total guardado e fica travado até {VAULT_UNLOCK_LABEL}.
+                Rede <b>Solana</b>. Depósito mínimo: <b>R$ 700,00</b>{usdBrl ? ` (cerca de ${usd(MIN_DEPOSIT_BRL / usdBrl)})` : ""} em USDC (dólar digital) e/ou SOL. Tudo que entrar soma no total guardado e fica travado até {VAULT_UNLOCK_LABEL}.
               </p>
             </div>
           ) : (
@@ -76,6 +79,37 @@ export default async function VaultPage() {
               O endereço de depósito aparece aqui em instantes.
             </Empty>
           )}
+        </Panel>
+
+        <Panel title="Saque" icon={ArrowUpFromLine}>
+          <div className="py-4 text-center space-y-2">
+            <Lock className="mx-auto text-muted" size={22} />
+            <p className="text-[14px] font-medium">Saque travado</p>
+            <p className="text-[12px] text-muted">A área de saque libera em {VAULT_UNLOCK_LABEL}. Até lá, nenhum valor sai do cofre.</p>
+            <button disabled className="btn-ghost w-full opacity-40 cursor-not-allowed">Sacar (libera em 04/04/2027)</button>
+          </div>
+        </Panel>
+
+        <Panel title="Calendário de depósitos" icon={CalendarDays} className="lg:col-span-2">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
+            {MONTHS.map(([year, month]) => {
+              const first = new Date(Date.UTC(year, month, 1));
+              const days = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+              const depositDays = new Set((deposits ?? []).map((d) => new Date(d.detected_at)).filter((d) => d.getUTCFullYear() === year && d.getUTCMonth() === month).map((d) => d.getUTCDate()));
+              return (
+                <div key={`${year}-${month}`}>
+                  <p className="text-[12px] font-medium capitalize mb-2">{MONTH_NAMES[month]} {year}</p>
+                  <div className="grid grid-cols-7 gap-1 text-center text-[10px]">
+                    {Array.from({ length: first.getUTCDay() }).map((_, i) => <span key={`e${i}`} />)}
+                    {Array.from({ length: days }, (_, i) => i + 1).map((day) => (
+                      <span key={day} className={`rounded-md py-1 ${depositDays.has(day) ? "bg-[#1fd17a] text-black font-bold" : year === 2027 && month === 3 && day === 4 ? "border border-[#f5a524] text-[#f5a524] font-bold" : "text-muted"}`}>{day}</span>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <p className="text-[12px] text-muted mt-3">Dia verde = depósito realizado. Dia marcado em laranja (04/04/2027) = liberação do saque.</p>
         </Panel>
 
         <Panel title="Histórico de depósitos" icon={History} className="lg:col-span-3">
