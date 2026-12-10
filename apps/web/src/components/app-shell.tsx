@@ -28,14 +28,7 @@ import { stopBot } from "@/app/actions";
 import { logout } from "@/app/mfa/actions";
 
 const NAV: { href: string; label: string; icon: LucideIcon; mobile?: boolean }[] = [
-  { href: "/", label: "Terminal", icon: LayoutDashboard, mobile: true },
-  { href: "/mercado", label: "Mercado", icon: Radar, mobile: true },
-  { href: "/operacoes", label: "Operações", icon: BriefcaseBusiness, mobile: true },
-  { href: "/agentes", label: "Agentes", icon: Network },
-  { href: "/pump", label: "Sala Pump", icon: Rocket },
-  { href: "/smart", label: "Smart Money", icon: Crosshair },
-  { href: "/carteira", label: "Carteira", icon: Wallet, mobile: true },
-  { href: "/alertas", label: "Alertas", icon: Bell },
+  { href: "/", label: "Cofre", icon: Wallet, mobile: true },
   { href: "/configuracoes", label: "Ajustes", icon: Settings, mobile: true },
 ];
 
@@ -88,11 +81,6 @@ export function AppShell({ displayName, avatarUrl, children }: { displayName: st
           <Link href="/" onClick={() => cue("nav")}>
             <Logo />
           </Link>
-          <span className="hidden sm:inline-flex">
-            <span className={`chip ${STATUS_TONE[status]}`}>
-              <span className={`h-1.5 w-1.5 rounded-full ${online ? "bg-current" : "bg-[#ff4d5e]"}`} />
-              {status}
-            </span>
           </span>
           <div className="ml-auto flex items-center gap-3">
             <Clock />
@@ -104,16 +92,6 @@ export function AppShell({ displayName, avatarUrl, children }: { displayName: st
               <Bell size={17} />
               {unread > 0 && <span className="absolute -top-1.5 -right-1.5 min-w-4 h-4 px-1 rounded-full bg-[#ffffff] text-[10px] text-[#06140a] font-semibold grid place-items-center">{unread}</span>}
             </Link>
-            <button
-              onClick={() => {
-                setStopMsg(null);
-                setStopOpen(true);
-              }}
-              className="btn-stop !h-8 !px-3 inline-flex items-center gap-1.5 !text-[11px]"
-              aria-label="STOP BOT"
-            >
-              <OctagonX size={14} /> <span className="hidden sm:inline">STOP BOT</span>
-            </button>
             <Link href="/perfil" title={displayName} className="h-8 w-8 rounded-full overflow-hidden border border-line bg-graphite-2 grid place-items-center text-[11px] font-semibold" onClick={() => cue("nav")}>
               {avatarUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element
@@ -128,13 +106,6 @@ export function AppShell({ displayName, avatarUrl, children }: { displayName: st
               </button>
             </form>
           </div>
-        </div>
-        {/* iPhone: status gets its own line so the top bar fits the screen */}
-        <div className="sm:hidden mx-auto max-w-6xl px-4 pb-2 -mt-1">
-          <span className={`chip ${STATUS_TONE[status]}`}>
-            <span className={`h-1.5 w-1.5 rounded-full ${online ? "bg-current" : "bg-[#ff4d5e]"}`} />
-            {status}
-          </span>
         </div>
         <nav className="hidden md:block border-t border-line/60">
           <div className="mx-auto max-w-6xl px-4 flex gap-1 h-11 items-center">
