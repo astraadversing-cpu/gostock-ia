@@ -392,11 +392,11 @@ export class PumpRoom {
     if (guard.halted) return "proteção de patrimônio acionada: novas entradas suspensas após perda máxima";
     if (guard.liquidation_reason) return "liquidação global da Sala Pump em andamento";
     const l = await this.wallet.ledger();
-    if ((l["available:SOL"] ?? 0) < PUMP_RULES.minSolForFees) return `deposite um pouco de SOL para as taxas (mínimo ${PUMP_RULES.minSolForFees} SOL)`;
+    if ((l["available:SOL"] ?? 0) < PUMP_RULES.minSolForFees) { await this.ensurePumpFunding(0); return "abastecendo o SOL de taxas da Pump a partir da operação"; }
     if ((l["available:SOL"] ?? 0) > 0 && (this.wallet.solUsd == null || this.wallet.solUsd <= 0)) return "cotação do SOL indisponível; proteção de patrimônio aguardando preço confiável";
     const p = await this.portfolio(l);
     if (p.open >= PUMP_RULES.maxOpen) return `${p.open} posições abertas (máximo ${PUMP_RULES.maxOpen})`;
-    if (p.free < PUMP_RULES.minTradeUsd) return (l["available:SOL"] ?? 0) > PUMP_RULES.reserveSol + 0.02 ? "convertendo o SOL depositado em USDC" : `saldo livre abaixo de US$ ${PUMP_RULES.minTradeUsd} — deposite na carteira da sala`;
+    if (p.free < PUMP_RULES.minTradeUsd) return (l["available:SOL"] ?? 0) > PUMP_RULES.reserveSol + 0.02 ? "convertendo o SOL depositado em USDC" : `saldo livre total abaixo de US$ ${PUMP_RULES.minTradeUsd} — deposite na carteira da sala`;
     const startOfDay = p.equity - p.realizedToday;
     if (p.realizedToday < 0 && -p.realizedToday >= PUMP_RULES.dailyLossPct * startOfDay) {
       const { data: o } = await this.db.from("app_config").select("value").eq("key", "pump_loss_guard_off_day").maybeSingle();
@@ -406,7 +406,7 @@ export class PumpRoom {
     return null;
   }
 
-  private async portfolio(l?: Record<string, number>) {
+  private async tradingLedger(): Promise<Record<string, number>> {     const { data } = await this.db.from("balances").select("account,asset,amount");     const out: Record<string, number> = {};     for (const r of data ?? []) out[`${r.account}:${r.asset}`] = Number(r.amount ?? 0);     return out;   }    /** Unified balance: Pump entries are funded from the operating wallet on demand. Returns false while a transfer is in flight; the next cycle re-evaluates the setup with the credited balance. */   private async ensurePumpFunding(sizeUsd: number): Promise<boolean> {     const led = await this.wallet.ledger();     const pumpFree = Math.max(0, led["available:USDC"] ?? 0);     const pumpSol = led["available:SOL"] ?? 0;     if (pumpFree >= sizeUsd && pumpSol >= PUMP_RULES.reserveSol) return true;     const { data: inflight } = await this.db.from("withdrawals").select("id").eq("internal_transfer", true).in("status", ["reserved", "processing", "submitted"]).limit(1);     if (inflight?.length) { this.think("abastecendo a Pump a partir da operação — aguardando confirmação da transferência interna"); return false; }     const trading = await this.tradingLedger();     if (pumpSol < PUMP_RULES.reserveSol) {       const amount = Math.min(PUMP_RULES.reserveSol - pumpSol, Math.max(0, (trading["available:SOL"] ?? 0) - PUMP_RULES.reserveSol));       if (amount > 0) {         const { error } = await this.db.rpc("request_trading_to_pump_sol_topup", { p_amount: amount, p_ref: `pump-sol-${Date.now()}` });         if (!error) this.think("abastecendo o SOL de taxas da Pump a partir da operação — aguardando confirmação");         return false;       }     }     if (pumpFree < sizeUsd) {       const amount = Math.min(sizeUsd - pumpFree, Math.max(0, trading["available:USDC"] ?? 0));       if (amount <= 0) return false;       const { error } = await this.db.rpc("request_trading_to_pump_usdc_funding", { p_amount: amount, p_ref: `pump-fund-${Date.now()}` });       if (!error) this.think(`abastecendo a Pump com US$ ${amount.toFixed(2)} da operação para a entrada — aguardando confirmação`);       return false;     }     return true;   }    private async portfolio(l?: Record<string, number>) {
     const led = l ?? (await this.wallet.ledger());
     const [{ data: open }, { data: today }] = await Promise.all([
       this.db.from("pump_positions").select("mint,cost_basis_usd,last_value_usd").in("status", ["open", "closing", "exit_stuck"]),
@@ -414,14 +414,14 @@ export class PumpRoom {
     ]);
     const { data: reserveRow } = await this.db.from("app_config").select("value").eq("key", "pump_reserve_usd").maybeSingle();
     const reserveUsd = Math.max(0, Number(reserveRow?.value ?? 0) || 0);
-    const free = Math.max(0, (led["available:USDC"] ?? 0) - reserveUsd);
+    const trading = await this.tradingLedger();    const tradingFree = Math.max(0, trading["available:USDC"] ?? 0);    const free = Math.max(0, (led["available:USDC"] ?? 0) - reserveUsd) + tradingFree;
     const withdrawingUsdc = led["withdrawing:USDC"] ?? 0;
     const solValue = ((led["available:SOL"] ?? 0) + (led["withdrawing:SOL"] ?? 0) + (led["earn:SOL"] ?? 0)) * (this.wallet.solUsd ?? 0);
     const openValue = (open ?? []).reduce((a, r) => a + Number(r.last_value_usd ?? r.cost_basis_usd ?? 0), 0);
     this.openCount = open?.length ?? 0;
     return {
       free,
-      equity: (led["available:USDC"] ?? 0) + (led["earn:USDC"] ?? 0) + withdrawingUsdc + solValue + openValue,
+      equity: (led["available:USDC"] ?? 0) + (led["earn:USDC"] ?? 0) + withdrawingUsdc + solValue + openValue + tradingFree + Math.max(0, trading["earn:USDC"] ?? 0) + Math.max(0, trading["withdrawing:USDC"] ?? 0) + ((trading["available:SOL"] ?? 0) + (trading["withdrawing:SOL"] ?? 0)) * (this.wallet.solUsd ?? 0),
       open: open?.length ?? 0,
       openMints: new Set((open ?? []).map((r) => r.mint as string)),
       realizedToday: (today ?? []).reduce((a, r) => a + Number(r.realized_pnl_usd ?? 0), 0),
@@ -590,7 +590,7 @@ export class PumpRoom {
   private async buy(plan: RoomBuy) {
     const owner = await this.owner();
     const l = await this.wallet.ledger();
-    if ((l["available:USDC"] ?? 0) < plan.size) return;
+    if (!(await this.ensurePumpFunding(plan.size))) return;
     const { data: order, error } = await this.db
       .from("pump_orders")
       .insert({ user_id: owner, idempotency_key: `pump-buy-${plan.candidateId ?? crypto.randomUUID()}`, side: "buy", mint: plan.mint, amount_in: plan.size, status: "pending", reason: plan.reason })
