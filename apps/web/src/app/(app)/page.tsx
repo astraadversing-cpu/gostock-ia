@@ -1,9 +1,9 @@
 import QRCode from "qrcode";
-import { ArrowDownToLine, ArrowUpFromLine, CalendarDays, History, Lock, Wallet } from "lucide-react";
+import { ArrowDownToLine, ArrowUpFromLine, CalendarDays, History, Lock } from "lucide-react";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { Empty, PageHeader, Panel, fmtDateTime } from "@/components/ui";
 import { createSupabaseServer } from "@/lib/supabase/server";
-import { CopyAddress } from "./carteira/wallet-forms";import { isVaultMode } from "@/lib/vault";
+import { CopyAddress } from "./carteira/wallet-forms";import { isVaultMode } from "@/lib/vault";import PumpPage from "./pump/page";
 
 export const dynamic = "force-dynamic";
 
@@ -136,60 +136,11 @@ async function VaultPage() {
 }
 
 // Porta de entrada: Cofre só com app_config.vault_mode=true.
-// vault_mode=false = home limpa: só a carteira de operação (trading) e seu saldo.
+// vault_mode=false = dashboard completo original (PumpPage) com saldo total consolidado.
 export default async function HomePage() {
   const supabase = await createSupabaseServer();
   const vaultMode = await isVaultMode(supabase);
-  if (!vaultMode) return <TradingWalletHome />;
+  if (!vaultMode) return <PumpPage />;
   return <VaultPage />;
 }
 
-// Home limpa (ordem do dono, 2026-12-18): SOMENTE a carteira de operação
-// (trading) com seu saldo. Nenhuma outra carteira (pump, deriv, withdrawal
-// etc.) aparece como card/seção aqui — só exibição; nada é apagado do banco
-// e as outras telas (Carteira, Sala Pump) seguem acessíveis pelo menu.
-async function TradingWalletHome() {
-  const supabase = await createSupabaseServer();
-  const [{ data: wallets }, { data: hb }] = await Promise.all([
-    supabase
-      .from("wallets")
-      .select("kind,address,sol_balance,usdc_balance,balance_checked_at,revoked_at")
-      .eq("kind", "trading")
-      .is("revoked_at", null),
-    supabase.from("worker_heartbeats").select("info,last_seen").eq("worker_id", "engine-1").order("last_seen", { ascending: false }).limit(1).maybeSingle(),
-  ]);
-  const wallet = wallets?.[0] ?? null;
-  const info = (hb?.info ?? {}) as { fx?: { usd_brl: number | null; sol_usd: number | null } };
-  const solUsd = n(info.fx?.sol_usd);
-  const usdBrl = n(info.fx?.usd_brl);
-  const sol = n(wallet?.sol_balance);
-  const usdc = n(wallet?.usdc_balance);
-  const totalUsd = usdc + (solUsd > 0 ? sol * solUsd : 0);
-
-  return (
-    <>
-      <AutoRefresh everyMs={15_000} />
-      <PageHeader title="Início" subtitle="Carteira de operação" />
-      <Panel title="Carteira de operação (trading)" icon={Wallet}>
-        {!wallet ? (
-          <Empty icon={Wallet} title="Carteira de operação não encontrada">
-            Nenhuma carteira trading ativa no banco.
-          </Empty>
-        ) : (
-          <div className="py-8 text-center space-y-3">
-            <p className="text-[44px] leading-none font-semibold tracking-tight tabular-nums">{usd(totalUsd)}</p>
-            {usdBrl > 0 && <p className="text-[15px] text-muted tabular-nums">≈ {brl(totalUsd * usdBrl)}</p>}
-            <p className="text-[13px] text-muted font-mono tabular-nums">
-              {sol.toFixed(4)} SOL · {usdc.toFixed(2)} USDC
-            </p>
-            <p className="font-mono text-[12px] text-muted break-all">{wallet.address}</p>
-            <CopyAddress address={wallet.address} />
-            {wallet.balance_checked_at && (
-              <p className="text-[12px] text-muted">Saldo conferido em {fmtDateTime(wallet.balance_checked_at)}</p>
-            )}
-          </div>
-        )}
-      </Panel>
-    </>
-  );
-}
