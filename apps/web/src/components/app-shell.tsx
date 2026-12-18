@@ -27,7 +27,23 @@ import { useStatus } from "./status-provider";
 import { stopBot } from "@/app/actions";
 import { logout } from "@/app/mfa/actions";
 
-const NAV: { href: string; label: string; icon: LucideIcon; mobile?: boolean }[] = [
+type NavItem = { href: string; label: string; icon: LucideIcon; mobile?: boolean };
+
+// Menu completo (app_config.vault_mode=false): interface normal.
+const NAV_FULL: NavItem[] = [
+  { href: "/", label: "Terminal", icon: LayoutDashboard, mobile: true },
+  { href: "/mercado", label: "Mercado", icon: Radar, mobile: true },
+  { href: "/operacoes", label: "Operações", icon: BriefcaseBusiness, mobile: true },
+  { href: "/agentes", label: "Agentes", icon: Network },
+  { href: "/pump", label: "Sala Pump", icon: Rocket },
+  { href: "/smart", label: "Smart Money", icon: Crosshair },
+  { href: "/carteira", label: "Carteira", icon: Wallet, mobile: true },
+  { href: "/alertas", label: "Alertas", icon: Bell },
+  { href: "/configuracoes", label: "Ajustes", icon: Settings, mobile: true },
+];
+
+// Menu reduzido só quando app_config.vault_mode=true.
+const NAV_VAULT: NavItem[] = [
   { href: "/", label: "Cofre", icon: Wallet, mobile: true },
   { href: "/configuracoes", label: "Ajustes", icon: Settings, mobile: true },
 ];
@@ -54,7 +70,7 @@ function Clock() {
   return <span className="font-mono text-[12px] text-muted hidden lg:inline">BRT {fmt("America/Sao_Paulo")} · UTC {fmt("UTC")}</span>;
 }
 
-export function AppShell({ displayName, avatarUrl, children }: { displayName: string; avatarUrl: string | null; children: React.ReactNode }) {
+export function AppShell({ displayName, avatarUrl, vaultMode = false, children }: { displayName: string; avatarUrl: string | null; vaultMode?: boolean; children: React.ReactNode }) {
   const path = usePathname();
   const { status, online, connError, data, refresh, cue } = useStatus();
   const [stopOpen, setStopOpen] = useState(false);
@@ -65,6 +81,7 @@ export function AppShell({ displayName, avatarUrl, children }: { displayName: st
   const copyLive = online && smartHb?.ws === "open" && (smartHb.copying ?? 0) > 0;
   const pumpHb = data?.heartbeat?.info?.pump;
   const pumpLive = online && pumpHb?.enabled === true && !pumpHb.blocked;
+  const nav = vaultMode ? NAV_VAULT : NAV_FULL;
   const isActive = (href: string) => (href === "/" ? path === "/" : path.startsWith(href));
 
   const confirmStop = () =>
@@ -81,7 +98,13 @@ export function AppShell({ displayName, avatarUrl, children }: { displayName: st
           <Link href="/" onClick={() => cue("nav")}>
             <Logo />
           </Link>
-          </span>
+          {!vaultMode && (
+            <span className={`hidden sm:inline-flex items-center gap-2 rounded-full border px-2.5 py-1 font-mono text-[11px] ${STATUS_TONE[status]}`}>
+              {status}
+              {copyLive && <span>COPY LIVE</span>}
+              {pumpLive && <span>PUMP LIVE</span>}
+            </span>
+          )}
           <div className="ml-auto flex items-center gap-3">
             <Clock />
             <button className="hidden md:inline-flex text-muted hover:text-ink" title="Tela cheia" aria-label="Tela cheia" onClick={() => { if (document.fullscreenElement) void document.exitFullscreen(); else void document.documentElement.requestFullscreen(); }}><Maximize size={17} /></button>
@@ -92,6 +115,11 @@ export function AppShell({ displayName, avatarUrl, children }: { displayName: st
               <Bell size={17} />
               {unread > 0 && <span className="absolute -top-1.5 -right-1.5 min-w-4 h-4 px-1 rounded-full bg-[#ffffff] text-[10px] text-[#06140a] font-semibold grid place-items-center">{unread}</span>}
             </Link>
+            {!vaultMode && (
+              <button className="hidden sm:inline-flex items-center gap-1 rounded-lg border border-[#ff4d5e]/50 px-3 py-1.5 text-[12px] font-semibold text-[#ff8a95]" onClick={() => { setStopMsg(null); setStopOpen(true); }}>
+                <OctagonX size={14} /> STOP BOT
+              </button>
+            )}
             <Link href="/perfil" title={displayName} className="h-8 w-8 rounded-full overflow-hidden border border-line bg-graphite-2 grid place-items-center text-[11px] font-semibold" onClick={() => cue("nav")}>
               {avatarUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element
@@ -109,7 +137,7 @@ export function AppShell({ displayName, avatarUrl, children }: { displayName: st
         </div>
         <nav className="hidden md:block border-t border-line/60">
           <div className="mx-auto max-w-6xl px-4 flex gap-1 h-11 items-center">
-            {NAV.map((n) => (
+            {nav.map((n) => (
               <Link
                 key={n.href}
                 href={n.href}
@@ -134,7 +162,7 @@ export function AppShell({ displayName, avatarUrl, children }: { displayName: st
       {/* iPhone tab bar */}
       <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 border-t border-line bg-void/95 backdrop-blur pb-[env(safe-area-inset-bottom)]">
         <div className="grid grid-cols-5">
-          {NAV.filter((n) => n.mobile).map((n) => (
+          {nav.filter((n) => n.mobile).map((n) => (
             <Link key={n.href} href={n.href} onClick={() => cue("nav")} className={`flex flex-col items-center gap-1 py-2.5 text-[10px] ${isActive(n.href) ? "text-[#ffffff]" : "text-muted"}`}>
               <n.icon size={20} />
               {n.label}
@@ -188,4 +216,3 @@ function PositionsNote() {
     </p>
   );
 }
-
