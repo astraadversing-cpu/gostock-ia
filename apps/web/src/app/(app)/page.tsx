@@ -156,12 +156,12 @@ async function TradingWalletHome() {
       .select("kind,address,sol_balance,usdc_balance,balance_checked_at,revoked_at")
       .eq("kind", "trading")
       .is("revoked_at", null),
-    supabase.from("worker_heartbeats").select("info").eq("worker", "engine").maybeSingle(),
+    supabase.from("worker_heartbeats").select("info,last_seen").eq("worker_id", "engine-1").order("last_seen", { ascending: false }).limit(1).maybeSingle(),
   ]);
   const wallet = wallets?.[0] ?? null;
-  const info = (hb?.info ?? {}) as { sol_usd?: number; usd_brl?: number };
-  const solUsd = n(info.sol_usd);
-  const usdBrl = n(info.usd_brl);
+  const info = (hb?.info ?? {}) as { fx?: { usd_brl: number | null; sol_usd: number | null } };
+  const solUsd = n(info.fx?.sol_usd);
+  const usdBrl = n(info.fx?.usd_brl);
   const sol = n(wallet?.sol_balance);
   const usdc = n(wallet?.usdc_balance);
   const totalUsd = usdc + (solUsd > 0 ? sol * solUsd : 0);
