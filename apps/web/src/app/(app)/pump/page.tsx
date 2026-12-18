@@ -29,7 +29,7 @@ export default async function PumpPage() {
   const now = Date.now();
   const [{ data: ps }, { data: wallets }, { data: pumpBalances }, { data: open }, { data: closed }, { data: cands }, { data: withdrawals }, { data: deposits }, { data: settings }, { data: studyRow }, { data: hb }] = await Promise.all([
     supabase.from("pump_settings").select("enabled").maybeSingle(),
-    supabase.from("wallets").select("kind,address,active_from,revoked_at,created_at").in("kind", ["pump", "withdrawal"]).is("revoked_at", null),
+    supabase.from("wallets").select("kind,address,active_from,revoked_at,created_at,sol_balance,usdc_balance").is("revoked_at", null),
     supabase.from("pump_balances").select("account,asset,amount"),
     supabase.from("pump_positions").select("id,mint,symbol,name,status,cost_usd,cost_basis_usd,last_value_usd,peak_value_usd,score,entry_reason,opened_at,graduated,target_usd,realized_pnl_usd,fees_usd,rent_reclaimed_at,partials").in("status", ["open", "closing", "exit_stuck"]).order("opened_at", { ascending: false }),
     supabase.from("pump_positions").select("id,mint,symbol,cost_usd,realized_pnl_usd,exit_reason,opened_at,closed_at").eq("status", "closed").order("closed_at", { ascending: false }).limit(15),
@@ -63,7 +63,7 @@ export default async function PumpPage() {
 
   const closedRows = closed ?? [];
   const wins = closedRows.filter((r) => n(r.realized_pnl_usd) > 0).length;
-  const pnl = closedRows.reduce((a, r) => a + n(r.realized_pnl_usd), 0);
+  const pnl = closedRows.reduce((a, r) => a + n(r.realized_pnl_usd), 0); const solUsd = info.fx?.sol_usd ?? 0; const walletsUsd = (wallets ?? []).reduce((a, w) => a + n(w.usdc_balance) + (solUsd ? n(w.sol_balance) * solUsd : 0), 0); const earnUsd = info.earn?.value ?? 0; const positionsUsd = (open ?? []).reduce((a, p) => a + (p.last_value_usd != null ? n(p.last_value_usd) : n(p.cost_basis_usd)), 0); const totalUsd = walletsUsd + earnUsd + positionsUsd; // Saldo total consolidado: SOL convertido + USDC de TODAS as carteiras (trading, pump, main, deriv, withdrawal) + Earn + posições abertas.
 
   return (
     <>
@@ -72,7 +72,7 @@ export default async function PumpPage() {
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <section className="panel p-5 lg:col-span-2 relative overflow-hidden">
-          <PumpHero />
+          <PumpHero totalUsd={totalUsd} walletsUsd={walletsUsd} earnUsd={earnUsd} positionsUsd={positionsUsd} />
         </section>
 
         <Panel title="Robô Pump" icon={Bot}>
