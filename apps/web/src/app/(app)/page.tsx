@@ -3,11 +3,11 @@ import { ArrowDownToLine, ArrowUpFromLine, CalendarDays, History, Lock } from "l
 import { AutoRefresh } from "@/components/auto-refresh";
 import { Empty, PageHeader, Panel, fmtDateTime } from "@/components/ui";
 import { createSupabaseServer } from "@/lib/supabase/server";
-import { CopyAddress } from "./carteira/wallet-forms";
+import { CopyAddress } from "./carteira/wallet-forms";import { isVaultMode } from "@/lib/vault";import PumpPage from "./pump/page";
 
 export const dynamic = "force-dynamic";
 
-// Cofre (decisão do Eddy, 2026-12-10): GoStock vira cofre de depósito.
+// Cofre (2026-12-10) só aparece com app_config.vault_mode=true.
 // Compra/venda/ordens suspensas; saque travado até a data abaixo.
 // A tela mostra UM único valor: o total guardado. Sem saldo livre/Earn separados.
 const VAULT_UNLOCK_LABEL = "4 de abril de 2027";
@@ -22,7 +22,7 @@ const n = (v: unknown) => {
 const usd = (v: number) => `US$ ${v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const brl = (v: number) => `R$ ${v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-export default async function VaultPage() {
+async function VaultPage() {
   const supabase = await createSupabaseServer();
   const [{ data: wallets }, { data: deposits }, { data: hb }] = await Promise.all([
     supabase.from("wallets").select("kind,address,sol_balance,usdc_balance,revoked_at").is("revoked_at", null),
@@ -133,4 +133,13 @@ export default async function VaultPage() {
       </div>
     </>
   );
+}
+
+// Porta de entrada: Cofre só com app_config.vault_mode=true.
+// vault_mode=false = interface normal (Terminal/Sala Pump, saque liberado).
+export default async function HomePage() {
+  const supabase = await createSupabaseServer();
+  const vaultMode = await isVaultMode(supabase);
+  if (!vaultMode) return <PumpPage />;
+  return <VaultPage />;
 }
