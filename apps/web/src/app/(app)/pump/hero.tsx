@@ -11,7 +11,7 @@ const usd = (v: number) => `US$ ${v.toLocaleString("pt-BR", { minimumFractionDig
 const tone = (v: number) => (v > 0 ? "text-[#ffffff]" : v < 0 ? "text-[#ff6b7a]" : "text-muted");
 
 /** Live balance of the Sala Pump wallet (its own books) + the room's AI core, like the home screen. */
-export function PumpHero({ totalUsd, walletsUsd, earnUsd, positionsUsd }: { totalUsd: number; walletsUsd: number; earnUsd: number; positionsUsd: number }) {
+export function PumpHero({ walletsUsd, earnUsd, positionsUsd }: { totalUsd: number; walletsUsd: number; earnUsd: number; positionsUsd: number }) {
   const { data, now, online, prefs, cue } = useStatus();
   const p = data?.pump;
   const info = data?.heartbeat?.info?.pump;
@@ -20,7 +20,7 @@ export function PumpHero({ totalUsd, walletsUsd, earnUsd, positionsUsd }: { tota
   const brl = fx?.usd_brl ?? null;
 
   const sol = p ? p.availableSol + p.withdrawingSol : 0;
-  const total = p ? p.availableUsdc + (p.earnUsdc ?? 0) + p.withdrawingUsdc + p.positionsValueUsd + (solUsd != null ? sol * solUsd : 0) : 0;
+  const total = walletsUsd + earnUsd + positionsUsd; // Saldo total = soma exata dos tiles: todas as carteiras (USDC + SOL convertido) + Earn externo + posições abertas.
   const unrealized = p ? p.positionsValueUsd - p.positionsCostUsd : 0;
   const previousTrend = useRef<{ total: number; direction: "up" | "down" | "flat" } | null>(null);
 
