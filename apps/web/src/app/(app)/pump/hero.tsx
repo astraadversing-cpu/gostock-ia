@@ -8,13 +8,13 @@ import { useStatus } from "@/components/status-provider";
 import { timeAgo } from "@/components/ui";
 
 const usd = (v: number) => `US$ ${v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const tone = (v: number) => (v > 0 ? "text-[#ffffff]" : v < 0 ? "text-[#ff6b7a]" : "text-muted");
+const tone = (v: number) => (v > 0 ? "text-[#ffffff]" : v < 0 ? "text-[#ff6b7a]" : "text-muted"); const isPumpLowBalance = (s?: string | null) => !!s && s.includes("saldo livre abaixo"); const PUMP_MONITORING_NOTE = "Sala Pump em monitoramento — saldo concentrado na carteira de operação (decisão do dono); quem opera é o hunter."; // Pump sem saldo livre por decisão do dono: sem aviso de depósito; monitoramento neutro, hunter intacto.
 
 /** Live balance of the Sala Pump wallet (its own books) + the room's AI core, like the home screen. */
 export function PumpHero({ walletsUsd, earnUsd, positionsUsd }: { totalUsd: number; walletsUsd: number; earnUsd: number; positionsUsd: number }) {
   const { data, now, online, prefs, cue } = useStatus();
   const p = data?.pump;
-  const info = data?.heartbeat?.info?.pump;
+  const info = data?.heartbeat?.info?.pump; const lowBalance = isPumpLowBalance(info?.blocked) || isPumpLowBalance(info?.thought?.text);
   const fx = data?.heartbeat?.info?.fx;
   const solUsd = fx?.sol_usd ?? null;
   const brl = fx?.usd_brl ?? null;
@@ -52,14 +52,14 @@ export function PumpHero({ walletsUsd, earnUsd, positionsUsd }: { totalUsd: numb
         ? info.open > 0
           ? "HOLDING"
           : "STOPPED"
-        : info.blocked
+        : (info.blocked && !lowBalance)
           ? "WARNING"
           : info.open > 0
             ? "HOLDING"
             : info.setups_now > 0
               ? "ANALYZING"
               : "SCANNING";
-  const state = !online ? "MOTOR OFFLINE" : !info ? "SALA NÃO INSTALADA" : info.executing > 0 ? "EXECUTANDO ORDEM" : !info.enabled ? "ROBÔ DESLIGADO" : info.blocked ? "EM ESPERA" : info.open > 0 ? "PROTEGENDO POSIÇÕES" : "ESTUDANDO O MERCADO";
+  const state = !online ? "MOTOR OFFLINE" : !info ? "SALA NÃO INSTALADA" : info.executing > 0 ? "EXECUTANDO ORDEM" : !info.enabled ? "ROBÔ DESLIGADO" : (info.blocked && !lowBalance) ? "EM ESPERA" : info.open > 0 ? "PROTEGENDO POSIÇÕES" : "ESTUDANDO O MERCADO";
 
   const tiles: [string, string, string?, string?][] = p
     ? [
@@ -100,7 +100,7 @@ export function PumpHero({ walletsUsd, earnUsd, positionsUsd }: { totalUsd: numb
         {info?.thought && (
           <div className="mt-4 rounded-xl border border-[#ffffff]/25 bg-[#ffffff]/5 px-3 py-2.5">
             <p className="text-[11px] text-[#ffffff] tracking-wide">IA DA SALA · {timeAgo(info.thought.at, now)}</p>
-            <p className="text-[13px] mt-0.5">{info.thought.text}</p>
+            <p className="text-[13px] mt-0.5">{lowBalance ? PUMP_MONITORING_NOTE : info.thought.text}</p>
           </div>
         )}
       </div>
@@ -123,7 +123,7 @@ export function PumpEngineStats() {
     ? [["Motor", online ? "sala ainda não instalada no motor (publicando)" : "offline"]]
     : [
         ["Robô", i.enabled ? "ligado" : "desligado"],
-        ["Novas entradas", !i.enabled ? "bloqueadas (robô desligado)" : i.blocked ? `em espera: ${i.blocked}` : "liberadas"],
+        ["Novas entradas", !i.enabled ? "bloqueadas (robô desligado)" : isPumpLowBalance(i.blocked) ? "em monitoramento (saldo na carteira de operação)" : i.blocked ? `em espera: ${i.blocked}` : "liberadas"],
         ["Moedas estudadas agora", `${i.watching} com pool · ${i.setups_now} com pool crescendo forte`],
         ["Estudo do histórico", i.study_at ? `atualizado ${timeAgo(i.study_at, now)} (72 h)` : "carregando…"],
         ["Patrimônio monitorado", i.equity_guard?.equity_usd != null ? usdBrl != null ? `R$ ${(i.equity_guard.equity_usd * usdBrl).toFixed(2)}` : usd(i.equity_guard.equity_usd) : "aguardando cotação"],
