@@ -11,7 +11,7 @@ const usd = (v: number) => `US$ ${v.toLocaleString("pt-BR", { minimumFractionDig
 const tone = (v: number) => (v > 0 ? "text-[#ffffff]" : v < 0 ? "text-[#ff6b7a]" : "text-muted");
 
 /** Live balance of the Sala Pump wallet (its own books) + the room's AI core, like the home screen. */
-export function PumpHero() {
+export function PumpHero({ totalUsd, walletsUsd, earnUsd, positionsUsd }: { totalUsd: number; walletsUsd: number; earnUsd: number; positionsUsd: number }) {
   const { data, now, online, prefs, cue } = useStatus();
   const p = data?.pump;
   const info = data?.heartbeat?.info?.pump;
@@ -63,9 +63,9 @@ export function PumpHero() {
 
   const tiles: [string, string, string?, string?][] = p
     ? [
-        ["Livre para operar", `${p.availableUsdc.toFixed(2)} USDC`, brl != null ? `R$ ${(p.availableUsdc * brl).toFixed(2)}` : undefined],
-        ["No Earn", usd(p.earnUsdc ?? 0)],
-        ["Em posições", usd(p.positionsValueUsd), `${p.openPositions} aberta(s)`],
+        ["Carteiras (todas)", usd(walletsUsd), brl != null ? `R$ ${(walletsUsd * brl).toFixed(2)}` : undefined],
+        ["No Earn", usd(earnUsd)],
+        ["Em posições", usd(positionsUsd), `${p.openPositions} aberta(s)`],
         ["SOL (taxas)", `${p.availableSol.toFixed(4)} SOL`, solUsd != null ? usd(p.availableSol * solUsd) : undefined],
         ["Resultado realizado", usd(p.realizedUsd), p.openPositions ? `não realizado ${unrealized >= 0 ? "+" : "−"}${usd(Math.abs(unrealized))}` : undefined, tone(p.realizedUsd)],
       ]
@@ -75,15 +75,15 @@ export function PumpHero() {
     <div className="flex flex-col sm:flex-row sm:items-center gap-6">
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2 flex-wrap">
-          <p className="panel-title">Saldo da Sala Pump</p>
+          <p className="panel-title">Saldo total (tudo somado)</p>
           <span className={`chip !h-5 !text-[10px] ${info?.wallet.reconciled ? "text-[#ffffff] border-[#ffffff]/40" : info?.wallet.reconciled === false ? "text-[#ff8a95] border-[#ff8a95]/40" : "text-muted border-line"}`}>
             {info?.wallet.reconciled ? "CONFERIDO ON-CHAIN" : info?.wallet.reconciled === false ? "DIVERGENTE" : "CONFERINDO"}
           </span>
-          <span className="chip !h-5 !text-[10px] text-[#ffffff] border-[#ffffff]/40">CARTEIRA SEPARADA</span>
+          <span className="chip !h-5 !text-[10px] text-[#ffffff] border-[#ffffff]/40">TODAS AS CARTEIRAS + EARN</span>
         </div>
-        <p className="mt-2 text-[34px] font-semibold tracking-tight font-mono">{p ? <AnimatedNumber value={total} format={(v) => usd(v)} /> : "—"}</p>
+        <p className="mt-2 text-[34px] font-semibold tracking-tight font-mono"><AnimatedNumber value={total} format={(v) => usd(v)} /></p>
         <p className="text-[13px] text-muted mt-0.5 font-mono">
-          {p && brl != null ? <AnimatedNumber value={total * brl} format={(v) => `R$ ${v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`} /> : "R$ indisponível"}
+          {brl != null ? <AnimatedNumber value={total * brl} format={(v) => `R$ ${v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`} /> : "R$ indisponível"}
           {info?.wallet.checked_at ? ` · blockchain lida ${timeAgo(info.wallet.checked_at, now)}` : ""}
         </p>
         {p && (
