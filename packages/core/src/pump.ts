@@ -24,7 +24,7 @@ export const PUMP_RULES = {
   minStudyN: 100,
   minStudyMints: 20,
   /** Sizes tried, smallest first: share of the room's equity. A bigger size needs a smaller move for US$ 3. */
-  sizeFractions: [0.1, 0.15, 0.2],
+  sizeFractions: [0.3],
   /** Extra profit targets tried, as a share of the size. Empty: the target is the fixed R$ 5 (owner rule). */
   targetPcts: [] as number[],
   /** Never aim below this: smaller would be eaten by fees. */
