@@ -102,8 +102,8 @@ begin
     values (owner, 'SOL', sol_amt, dest, 'reserved', true, ref);
   end if;
 
-  insert into public.audit_log (user_id, action, details)
-  values (owner, 'pump_to_trading_transfer',
+  insert into public.audit_log (user_id, actor, action, details)
+  values (owner, case when uid is not null then 'user' else 'service' end, 'wallet.pump_to_trading_transfer',
           jsonb_build_object('ref', ref, 'usdc', usdc_amt, 'sol', sol_amt));
 
   return jsonb_build_object('status', 'reserved', 'ref', ref, 'usdc', usdc_amt, 'sol', sol_amt);
