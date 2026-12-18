@@ -435,7 +435,7 @@ export class WalletService {
       const { data: dest } = await this.db
         .from("wallets")
         .select("address")
-        .eq("kind", (w as any).internal_transfer === true && this.book.kind === "pump" ? "trading" : "withdrawal")
+        .eq("kind", (w as any).internal_transfer === true ? (this.book.kind === "pump" ? "trading" : "pump") : "withdrawal")
         .eq("address", w.destination)
         .is("revoked_at", null)
         .lte("active_from", new Date().toISOString())
