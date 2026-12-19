@@ -914,11 +914,11 @@ export class PumpRoom {
         continue;
       }
       if (!isLaura && partials === 0 && usdBrl != null && usdBrl > 0 && netPnlUsd * usdBrl >= PUMP_EXIT.profitTargetBrl) {
-        const fraction = explosive ? 0.25 : 0.5;
+        const fraction = explosive ? 0.5 : 0.5;
         await this.sell({ ...p, last_value_usd: value }, `meta inicial de +R$ ${(netPnlUsd * usdBrl).toFixed(2)}: realizando ${Math.round(fraction*100)}%${explosive ? " (boom forte: deixando 75% correr)" : ""} e protegendo o restante`, fraction);
         continue;
       }
-      const trail = explosive ? 0.25 : healthyDip ? 0.22 : 0.15;
+      const trail = 0.1 ? 0.1 : healthyDip ? 0.22 : 0.15;
       if (!isLaura && partials > 0 && peakValue > 0 && value <= peakValue * (1 - trail) && netPnlUsd > 0) {
         await this.sell({ ...p, last_value_usd: value }, `proteção móvel de ${Math.round(trail*100)}%: força compradora/liquidez não sustentou mais o topo; garantindo lucro de +US$ ${netPnlUsd.toFixed(2)}`);
         continue;
