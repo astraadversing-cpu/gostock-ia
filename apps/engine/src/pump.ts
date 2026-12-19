@@ -1182,3 +1182,72 @@ function startOfDayBrt() {
 function brtDay() {
   return new Date(Date.now() - 3 * 3_600_000).toISOString().slice(0, 10);
 }
+
+// Strong-uptrend-only entry + rug emergency guard (owner order 2026-12-19).
+// Entry: buyers must be at least 2x sellers in 5m and 5m volume at least $10k,
+// on top of the tightened core rules (pool >= $150k, age >= 60m, pool/price
+// +50%/+35% or +35%/+25% in 30m, no parabolic run over +80% in 30m).
+Object.assign(PUMP_RULES as unknown as Record<string, unknown>, { nearHigh: 0.97 });
+const rugBaseline = new Map<string, { liq: number; price: number; vol: number }>();
+const rugSelling = new Set<string>();
+const origConsider = (PumpRoom.prototype as any).consider;
+(PumpRoom.prototype as any).consider = async function (room: any, x: any, v: any) {
+  if (!x || x.bu < 2 * x.se) return "buyer dominance below 2x in 5m";
+  if ((x.vol_m5 ?? 0) < 10000) return "volume m5 below $10k";
+  return origConsider.call(this, room, x, v);
+};
+const origManage = PumpRoom.prototype.manage;
+PumpRoom.prototype.manage = async function (this: any) {
+  try { await rugGuardCheck(this); } catch { /* never block normal exits */ }
+  return origManage.call(this);
+};
+async function rugGuardCheck(self: any) {
+  if (!self.wallet?.ready) return;
+  const { data } = await self.db.from("pump_positions").select("*").eq("status", "open");
+  for (const p of data ?? []) {
+    if (!p.mint || rugSelling.has(p.id)) continue;
+    let pair: any = null;
+    try {
+      const r = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${p.mint}`);
+      const j: any = await r.json();
+      pair = (j.pairs ?? []).filter((q: any) => q.chainId === "solana")
+        .sort((a: any, b: any) => (b.liquidity?.usd ?? 0) - (a.liquidity?.usd ?? 0))[0];
+    } catch { pair = null; }
+    if (!pair) continue;
+    const liq = pair.liquidity?.usd ?? 0;
+    const price = Number(pair.priceUsd ?? 0);
+    const vol = pair.volume?.m5 ?? 0;
+    const buys = pair.txns?.m5?.buys ?? 0;
+    const sells = pair.txns?.m5?.sells ?? 0;
+    const base = rugBaseline.get(p.id);
+    let reason = "";
+    if (liq > 0 && liq < 100000) reason = `rug guard: liquidity below $100k ($${Math.round(liq)})`;
+    else if (base && base.liq > 0 && liq < base.liq * 0.7) reason = `rug guard: liquidity dropped over 30% ($${Math.round(base.liq)} -> $${Math.round(liq)})`;
+    else if (base && base.price > 0 && price > 0 && price < base.price * 0.75) reason = "rug guard: price dropped over 25% between checks";
+    else if (sells >= 30 && sells >= 3 * Math.max(buys, 1)) reason = `rug guard: sell pressure ${sells} sells vs ${buys} buys in 5m`;
+    else if (base && base.vol > 10000 && vol < base.vol * 0.3 && sells > 2 * buys) reason = "rug guard: volume collapsed over 70% with sellers dominant";
+    if (!reason) {
+      try {
+        const rr = await fetch(`https://api.rugcheck.xyz/v1/tokens/${p.mint}/report`);
+        const rep: any = await rr.json();
+        const lpUnlocked = rep.markets?.[0]?.lp?.lpUnlockedPct ?? rep.lpUnlockedPct;
+        const topRaw = rep.topHolders?.[0]?.pct;
+        const topPct = typeof topRaw === "number" ? (topRaw <= 1 ? topRaw * 100 : topRaw) : undefined;
+        if (rep.mintAuthority) reason = "rug guard: mint authority still active";
+        else if (rep.freezeAuthority) reason = "rug guard: freeze authority still active";
+        else if (typeof lpUnlocked === "number" && lpUnlocked > 10) reason = `rug guard: LP unlocked ${lpUnlocked.toFixed(1)}%`;
+        else if (topPct !== undefined && topPct > 25) reason = `rug guard: top holder ${topPct.toFixed(1)}%`;
+      } catch { /* RugCheck unavailable: DexScreener triggers still apply */ }
+    }
+    rugBaseline.set(p.id, {
+      liq: Math.max(liq, base?.liq ?? 0),
+      price: price || base?.price || 0,
+      vol: Math.max(vol, base?.vol ?? 0),
+    });
+    if (reason) {
+      rugSelling.add(p.id);
+      try { await self.sell(p, reason); }
+      finally { rugSelling.delete(p.id); rugBaseline.delete(p.id); }
+    }
+  }
+}
