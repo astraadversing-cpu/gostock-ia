@@ -426,3 +426,35 @@ export interface PumpInfo {
   ai_stats?: { answered: number; failed: number; lastError: string | null; lastAnswerAt: string | null };
   thought: { at: string; text: string } | null;
 }
+// owner small-balance exit rules 2026-12-19
+/**
+ * Owner small-balance profile (2026-12-19). The wallet is only a few
+ * dollars, so a single pump position is capped near R$7 and the exit
+ * rules below are the ones recorded in the database: hard stop -20%
+ * (max loss about R$1.40 / US$0.25), sell 50% at +10%, then trail the
+ * remainder by 10% from the peak, checking price at least every 15s.
+ */
+export const PUMP_SMALL_BALANCE = {
+  maxPositionUsd: 1.25,
+  maxLossPerTradeUsd: 0.25,
+  maxDailyLossUsd: 0.5,
+  hardStopPct: 0.2,
+  partialTakeProfitPct: 0.1,
+  partialFraction: 0.5,
+  trailingStopPct: 0.1,
+  priceCheckSeconds: 15,
+} as const;
+
+Object.assign(PUMP_RULES, {
+  minTradeUsd: 1,
+  maxTradeUsd: PUMP_SMALL_BALANCE.maxPositionUsd,
+  dailyLossPct: 0.14,
+});
+
+const pumpExitMutable = PUMP_EXIT as unknown as Record<string, number>;
+Object.assign(pumpExitMutable, {
+  stopLossBrl: 1.4,
+  profitTargetBrl: 0.7,
+  profitCapBrl: 0.7,
+  profitTargetUsdFallback: 0.13,
+});
