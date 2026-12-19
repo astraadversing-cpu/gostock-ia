@@ -1251,3 +1251,25 @@ async function rugGuardCheck(self: any) {
     }
   }
 }
+
+// Daily-loss counter reset (owner order 2026-12-19, after new deposit).
+// app_config.pump_daily_reset_at marks the new baseline: only realized PnL
+// from positions closed at/after that moment counts toward the daily loss
+// gate, so pre-deposit losses no longer block entries. Protection stays on:
+// the gate cap is pinned to US$0.50 of current equity from the reset on.
+const origPortfolio = (PumpRoom.prototype as any).portfolio;
+(PumpRoom.prototype as any).portfolio = async function (...args: any[]) {
+  const pf = await origPortfolio.apply(this, args);
+  try {
+    const { data: cfg } = await this.db.from("app_config").select("value").eq("key", "pump_daily_reset_at").maybeSingle();
+    const resetAt = cfg?.value ? String(cfg.value).replace(/^"|"$/g, "") : "";
+    if (resetAt) {
+      const { data: rows } = await this.db.from("pump_positions").select("realized_pnl_usd").gte("closed_at", resetAt);
+      pf.realizedToday = (rows ?? []).reduce((s: number, r: any) => s + (Number(r.realized_pnl_usd) || 0), 0);
+    }
+    if (pf.equityUsd > 0) {
+      Object.assign(PUMP_RULES as unknown as Record<string, unknown>, { dailyLossPct: 0.5 / pf.equityUsd });
+    }
+  } catch { /* keep original portfolio values on failure */ }
+  return pf;
+};
