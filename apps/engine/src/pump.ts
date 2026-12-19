@@ -1273,3 +1273,11 @@ const origPortfolio = (PumpRoom.prototype as any).portfolio;
   } catch { /* keep original portfolio values on failure */ }
   return pf;
 };
+// Portfolio equity field is pf.equity: pin the daily-loss cap to US$0.50.
+const origPortfolioCap = (PumpRoom.prototype as any).portfolio;
+(PumpRoom.prototype as any).portfolio = async function (...args: any[]) {
+  const pf = await origPortfolioCap.apply(this, args);
+  const eq = Number(pf?.equity ?? pf?.equityUsd ?? 0);
+  if (eq > 0) Object.assign(PUMP_RULES as unknown as Record<string, unknown>, { dailyLossPct: 0.5 / eq });
+  return pf;
+};
