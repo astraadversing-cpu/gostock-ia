@@ -334,7 +334,7 @@ export class WalletService {
     tx.sign(kp);
     const signature = bs58.encode(tx.signature!);
     await onSignature(signature);
-    await this.rpc.sendRaw(tx.serialize().toString("base64"));
+    const raw = tx.serialize().toString("base64"); const deadline = Date.now() + 100_000; for (;;) { try { await this.rpc.sendRaw(raw); } catch { /* same signed tx: already processed or transient; status decides */ } const st = await this.rpc.status(signature).catch(() => null); if (st?.err || st?.confirmationStatus === "confirmed" || st?.confirmationStatus === "finalized") break; if (Date.now() >= deadline) break; await sleep(2_000); }
     return { signature, tx: await this.rpc.waitFinalized(signature, 120_000) };
   }
 

@@ -71,7 +71,7 @@ export interface EntryRoom {
   /** Opened in this room since `sinceIso` (quarantine). */
   recentlyTraded(mint: string, sinceIso: string): Promise<boolean>;
   record(c: RoomCandidate): Promise<string | null>;
-  buy(b: RoomBuy): Promise<void>;
+  buy(b: RoomBuy): Promise<"entered" | "pending" | "failed" | void>; updateCandidate?(id: string, decision: "entered" | "failed"): Promise<void>;
   /** Latest line of reasoning, shown in the app. */
   note(text: string): void;
 }
@@ -81,7 +81,7 @@ export interface RoomCandidate {
   symbol: string | null;
   name: string | null;
   scorePct: number | null;
-  decision: "entered" | "rejected" | "vetoed";
+  decision: "entered" | "attempted" | "failed" | "rejected" | "vetoed";
   reasons: string[];
   features: Record<string, unknown>;
   ai: unknown;
@@ -344,7 +344,7 @@ export class PumpRoom {
           .single();
         return (data?.id as string) ?? null;
       },
-      buy: (b) => this.buy(b),
+      buy: (b) => this.buy(b), updateCandidate: async (id, decision) => { await this.db.from("pump_candidates").update({ decision }).eq("id", id).eq("user_id", await this.owner()).eq("decision", "attempted"); },
       note: (text) => this.think(text),
     };
   }
@@ -406,7 +406,8 @@ export class PumpRoom {
     return null;
   }
 
-  private async tradingLedger(): Promise<Record<string, number>> {     const { data } = await this.db.from("balances").select("account,asset,amount");     const out: Record<string, number> = {};     for (const r of data ?? []) out[`${r.account}:${r.asset}`] = Number(r.amount ?? 0);     return out;   }    /** Unified balance: Pump entries are funded from the operating wallet on demand. Returns false while a transfer is in flight; the next cycle re-evaluates the setup with the credited balance. */   private async ensurePumpFunding(sizeUsd: number): Promise<boolean> {     const led = await this.wallet.ledger();     const pumpFree = Math.max(0, led["available:USDC"] ?? 0);     const pumpSol = led["available:SOL"] ?? 0;     if (pumpFree >= sizeUsd && pumpSol >= PUMP_RULES.reserveSol) return true;     const { data: inflight } = await this.db.from("withdrawals").select("id").eq("internal_transfer", true).in("status", ["reserved", "processing", "submitted"]).limit(1);     if (inflight?.length) { this.think("abastecendo a Pump a partir da operação — aguardando confirmação da transferência interna"); return false; }     const trading = await this.tradingLedger();     if (pumpSol < PUMP_RULES.reserveSol) {       const amount = Math.min(PUMP_RULES.reserveSol - pumpSol, Math.max(0, (trading["available:SOL"] ?? 0) - PUMP_RULES.reserveSol));       if (amount > 0) {         const { error } = await this.db.rpc("request_trading_to_pump_sol_topup", { p_amount: amount, p_ref: `pump-sol-${Date.now()}` });         if (!error) this.think("abastecendo o SOL de taxas da Pump a partir da operação — aguardando confirmação");         return false;       }     }     if (pumpFree < sizeUsd) {       const amount = Math.min(sizeUsd - pumpFree, Math.max(0, trading["available:USDC"] ?? 0));       if (amount <= 0) return false;       const { error } = await this.db.rpc("request_trading_to_pump_usdc_funding", { p_amount: amount, p_ref: `pump-fund-${Date.now()}` });       if (!error) this.think(`abastecendo a Pump com US$ ${amount.toFixed(2)} da operação para a entrada — aguardando confirmação`);       return false;     }     return true;   }    private async portfolio(l?: Record<string, number>) {
+  private async tradingLedger(): Promise<Record<string, number>> {     const { data } = await this.db.from("balances").select("account,asset,amount");     const out: Record<string, number> = {};     for (const r of data ?? []) out[`${r.account}:${r.asset}`] = Number(r.amount ?? 0);     return out;   }    /** Unified balance: Pump entries are funded from the operating wallet on demand. Returns false while a transfer is in flight; the next cycle re-evaluates the setup with the credited balance. */   private async ensurePumpFunding(sizeUsd: number): Promise<boolean> {     const led = await this.wallet.ledger();     const pumpFree = Math.max(0, led["available:USDC"] ?? 0);     const pumpSol = led["available:SOL"] ?? 0;     if (pumpFree >= sizeUsd && pumpSol >= PUMP_RULES.reserveSol) return true;     const { data: inflight } = await this.db.from("withdrawals").select("id").eq("internal_transfer", true).in("status", ["reserved", "processing", "submitted"]).limit(1);     if (inflight?.length) { this.think("abastecendo a Pump a partir da operação — aguardando confirmação da transferência interna"); return false; }     const trading = await this.tradingLedger();     if (pumpSol < PUMP_RULES.reserveSol) {       const amount = Math.min(PUMP_RULES.reserveSol - pumpSol, Math.max(0, (trading["available:SOL"] ?? 0) - PUMP_RULES.reserveSol));       if (amount > 0) {         const { error } = await this.db.rpc("request_trading_to_pump_sol_topup", { p_amount: amount, p_ref: `pump-sol-${Date.now()}` });         if (!error) this.think("abastecendo o SOL de taxas da Pump a partir da operação — aguardando confirmação");         return false;       }     }     if (pumpFree < sizeUsd) {       const amount = Math.min(sizeUsd - pumpFree, Math.max(0, trading["available:USDC"] ?? 0));       if (amount <= 0) return false;       const { error } = await this.db.rpc("request_trading_to_pump_usdc_funding", { p_amount: amount, p_ref: `pump-fund-${Date.now()}` });       if (!error) this.think(`abastecendo a Pump com US$ ${amount.toFixed(2)} da operação para a entrada — aguardando confirmação`);       return false;     }     return true;   }    private async reconcileAttempted(): Promise<void> { const owner = await this.owner(); if (!owner) return; const cutoff = new Date(Date.now() - 10 * 60_000).toISOString(); const { data: inflight } = await this.db.from("withdrawals").select("id").eq("user_id", owner).eq("internal_transfer", true).in("status", ["reserved", "processing", "submitted"]).limit(1); if (inflight?.length) return; await this.db.from("pump_candidates").update({ decision: "failed" }).eq("user_id", owner).eq("decision", "attempted").lt("created_at", cutoff); }
+  private async portfolio(l?: Record<string, number>) { await this.reconcileAttempted().catch(() => undefined);
     const led = l ?? (await this.wallet.ledger());
     const [{ data: open }, { data: today }] = await Promise.all([
       this.db.from("pump_positions").select("mint,cost_basis_usd,last_value_usd").in("status", ["open", "closing", "exit_stuck"]),
@@ -414,7 +415,7 @@ export class PumpRoom {
     ]);
     const { data: reserveRow } = await this.db.from("app_config").select("value").eq("key", "pump_reserve_usd").maybeSingle();
     const reserveUsd = Math.max(0, Number(reserveRow?.value ?? 0) || 0);
-    const trading = await this.tradingLedger();    const tradingFree = Math.max(0, trading["available:USDC"] ?? 0);    const free = Math.max(0, (led["available:USDC"] ?? 0) - reserveUsd) + tradingFree;
+    const trading = await this.tradingLedger();    const tradingFree = Math.max(0, trading["available:USDC"] ?? 0) + Math.max(0, trading["withdrawing:USDC"] ?? 0);    const free = Math.max(0, (led["available:USDC"] ?? 0) - reserveUsd) + tradingFree + Math.max(0, led["withdrawing:USDC"] ?? 0);
     const withdrawingUsdc = led["withdrawing:USDC"] ?? 0;
     const solValue = ((led["available:SOL"] ?? 0) + (led["withdrawing:SOL"] ?? 0) + (led["earn:SOL"] ?? 0)) * (this.wallet.solUsd ?? 0);
     const openValue = (open ?? []).reduce((a, r) => a + Number(r.last_value_usd ?? r.cost_basis_usd ?? 0), 0);
@@ -435,7 +436,7 @@ export class PumpRoom {
     const group = v.group!;
     const maxTarget = room.key === "pump" ? 0 : pumpProfitTargetUsd(this.usdBrl);
     const reasons: string[] = [];
-    let decision: "entered" | "rejected" | "vetoed" = "vetoed";
+    let decision: "entered" | "attempted" | "failed" | "rejected" | "vetoed" = "vetoed";
     let rt: Awaited<ReturnType<Jupiter["roundTrip"]>> | null = null;
     let aiView: Awaited<ReturnType<Analyst["assess"]>> = null;
     let overBudget = false;
@@ -547,7 +548,7 @@ export class PumpRoom {
       } else if (aiView.verdict === "contra" && aiView.confidence >= PUMP_RULES.aiVetoConfidence) {
         decision = "rejected";
         reasons.push(`IA contra (${Math.round(aiView.confidence * 100)}%): ${aiView.thesis.slice(0, 160)}`);
-      } else decision = "entered";
+      } else decision = "attempted";
     }
 
     const studyNote = pl ? `objetivo estimado +US$ ${pl.targetUsd.toFixed(2)}; alta necessária +${(pl.move * 100).toFixed(1)}%; estudo: ${Math.round(pl.chance.p * 100)}% bateram antes do stop (conservador ${Math.round(pl.chance.lower * 100)}%, ${pl.chance.mints} moedas)` : null;
@@ -557,22 +558,22 @@ export class PumpRoom {
       name: x.name,
       scorePct: pl ? Math.round(pl.chance.lower * 100) : null,
       decision,
-      reasons: decision === "entered" ? [studyNote!] : reasons,
+      reasons: decision === "attempted" ? [studyNote!] : reasons,
       features: { group, pool_growth: v.poolGrowth, price_growth: v.priceGrowth, from_high: v.fromHigh, buy_ratio: v.buyRatio, pool_usd: x.l, mcap: x.mcap, rugcheck: risk, round_trip_cost: rt?.cost ?? null, plan: pl, target_usd: target },
       ai: aiView,
-      sizeUsd: decision === "entered" && pl ? pl.sizeUsd : null,
+      sizeUsd: decision === "attempted" && pl ? pl.sizeUsd : null,
       roundTripCost: rt?.cost ?? null,
       analysisMs: Date.now() - t0,
     });
 
-    if (decision !== "entered" || !pl || !rt) {
+    if (decision !== "attempted" || !pl || !rt) {
       return `${sym} (pool ${pct1(v.poolGrowth)}% em 30 min): ${decision === "rejected" ? "a IA vetou" : "fiquei de fora"} — ${reasons[0] ?? "sem cotação"}.`;
     }
     const why = `pool ${fmtPct(v.poolGrowth)} e preço ${fmtPct(v.priceGrowth)} em 30 min; ${studyNote}; custo ida e volta ${(rt.cost * 100).toFixed(1)}%`;
     room.note(room.key === "pump"
       ? `Entrando em ${sym} com US$ ${pl.sizeUsd.toFixed(2)}; objetivo estimado pelo estudo, com saída guiada pelo patrimônio total da Sala Pump. ${aiView ? aiView.thesis.slice(0, 110) : why}`
       : `Entrando em ${sym} com US$ ${pl.sizeUsd.toFixed(2)} para buscar +US$ ${target.toFixed(2)}: ${aiView ? aiView.thesis.slice(0, 140) : why}`);
-    await room.buy({ mint: x.mint, symbol: x.symbol, name: x.name, size: pl.sizeUsd, target: pl.targetUsd, score: Math.round(pl.chance.lower * 100), reason: why, aiThesis: aiView?.thesis ?? null, candidateId: candId, quotedTokenAtomic: rt.tokenAtomic, quotedSellUsd: rt.sellUsd, roundTripCost: rt.cost, mcap: x.mcap, liquidity: x.l, priceUsd: x.p ?? null, volumeM5: x.vol_m5 ?? null, riskLevel: risk ?? null, graduated: true });
+    let outcome: "entered" | "pending" | "failed" | void; try { outcome = await room.buy({ mint: x.mint, symbol: x.symbol, name: x.name, size: pl.sizeUsd, target: pl.targetUsd, score: Math.round(pl.chance.lower * 100), reason: why, aiThesis: aiView?.thesis ?? null, candidateId: candId, quotedTokenAtomic: rt.tokenAtomic, quotedSellUsd: rt.sellUsd, roundTripCost: rt.cost, mcap: x.mcap, liquidity: x.l, priceUsd: x.p ?? null, volumeM5: x.vol_m5 ?? null, riskLevel: risk ?? null, graduated: true }); } catch (e) { if (candId) await room.updateCandidate?.(candId, "failed"); throw e; } if (candId && outcome !== "pending") await room.updateCandidate?.(candId, outcome === "entered" ? "entered" : "failed");
     return null;
   }
 
@@ -590,7 +591,7 @@ export class PumpRoom {
   private async buy(plan: RoomBuy) {
     const owner = await this.owner();
     const l = await this.wallet.ledger();
-    if (!(await this.ensurePumpFunding(plan.size))) return;
+    if (!(await this.ensurePumpFunding(plan.size))) return "pending";
     const { data: order, error } = await this.db
       .from("pump_orders")
       .insert({ user_id: owner, idempotency_key: `pump-buy-${plan.candidateId ?? crypto.randomUUID()}`, side: "buy", mint: plan.mint, amount_in: plan.size, status: "pending", reason: plan.reason })
@@ -659,7 +660,7 @@ export class PumpRoom {
       .single();
     if (pErr || !pos) this.log("error", "sala pump: compra executada mas posição não gravada", { error: pErr?.message, signature: fill.signature });
     await this.db.from("pump_orders").update({ status: "finalized", position_id: pos?.id ?? null, actual_out: fill.outputReceived.toString(), fee_sol: -fill.solDelta, fee_usd: feeUsd, finalized_at: new Date().toISOString() }).eq("id", order.id);
-    this.enteredToday++;
+    this.enteredToday++; return "entered";
     this.openCount++;
     await this.alert("success", "BUY_EXECUTED", "COMPRA EXECUTADA", `${sym}: US$ ${spent.toFixed(2)} da carteira da Sala Pump, compra confirmada on-chain. A saída agora é guiada pelo patrimônio total: metas globais progressivas e proteção móvel de 20%; stop individual -20% e limite de 90 min. ${plan.reason}.`, { mint: plan.mint, size_usd: spent, signature: fill.signature });
     this.log("info", "sala pump: compra executada", { symbol: sym, spent, signature: fill.signature });

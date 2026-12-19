@@ -368,7 +368,7 @@ export class Titan {
       this.stats.strong++;
       await this.event("hunter", "opportunity.found", a.row.symbol ?? a.t.mint, { mint: a.t.mint, score: a.pre.score, components: a.pre.components });
       const reasons: string[] = [];
-      let decision: "entered" | "rejected" | "vetoed" = "vetoed";
+      let decision: "entered" | "attempted" | "failed" | "rejected" | "vetoed" = "vetoed";
       let finalScore = a.pre.score;
       let sizeUsd = 0;
       let rt: Awaited<ReturnType<Jupiter["roundTrip"]>> | null = null;
