@@ -19,6 +19,8 @@ const usd = (v: number) => `${v < 0 ? "−" : ""}US$ ${Math.abs(v).toLocaleStrin
 const tone = (v: number) => (v > 0 ? "text-[#1fd17a]" : v < 0 ? "text-[#ff6b7a]" : "text-muted");
 const DECISION: Record<string, { label: string; cls: string }> = {
   entered: { label: "COMPROU", cls: "text-[#1fd17a] border-[#1fd17a]/40" },
+  attempted: { label: "TENTOU", cls: "text-amber-300 border-amber-400/40" },
+  failed: { label: "FALHOU", cls: "text-red-300 border-red-400/40" },
   rejected: { label: "IA VETOU", cls: "text-[#f5a524] border-[#f5a524]/40" },
   vetoed: { label: "FORA", cls: "text-muted border-line" },
 };
