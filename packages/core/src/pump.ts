@@ -458,3 +458,44 @@ Object.assign(pumpExitMutable, {
   profitCapBrl: 0.7,
   profitTargetUsdFallback: 0.13,
 });
+/**
+ * Owner strong-uptrend-only profile (2026-12-19): enter only on a big,
+ * confirmed rise, never on a weak or already-parabolic move.
+ * - pool liquidity at least US$150k, pair at least 60 minutes old;
+ * - group A: pool +50% and price +35% in 30m;
+ * - group B: pool +35% and price +25% in 30m;
+ * - reject if price already ran more than +80% in 30m (parabolic);
+ * - price must be within 3% of the 30m high (still rising, not fading).
+ * Buyer dominance is enforced in the engine scan (buys >= 2x sells).
+ */
+export const PUMP_STRONG_ENTRY = {
+  minPoolUsd: 150_000,
+  minPairAgeMin: 60,
+  groupA: { pool: 0.5, price: 0.35 },
+  groupB: { pool: 0.35, price: 0.25 },
+  maxPriceRun30: 1.8,
+  maxDropFromHigh: 0.03,
+  minBuySellRatio: 2,
+  minVolumeM5Usd: 10_000,
+} as const;
+
+const pumpRulesMutable = PUMP_RULES as unknown as Record<string, unknown>;
+Object.assign(pumpRulesMutable, {
+  minPoolUsd: PUMP_STRONG_ENTRY.minPoolUsd,
+  minPairAgeMin: PUMP_STRONG_ENTRY.minPairAgeMin,
+  maxPriceRun30: PUMP_STRONG_ENTRY.maxPriceRun30,
+  maxDropFromHigh: PUMP_STRONG_ENTRY.maxDropFromHigh,
+});
+Object.assign(PUMP_RULES.groupA as unknown as Record<string, number>, PUMP_STRONG_ENTRY.groupA);
+Object.assign(PUMP_RULES.groupB as unknown as Record<string, number>, PUMP_STRONG_ENTRY.groupB);
+
+/** Rug emergency-exit thresholds, checked every manage cycle (5s). */
+export const PUMP_RUG_GUARD = {
+  liquidityDropPct: 0.3,
+  minLiquidityUsd: 100_000,
+  priceDropPct: 0.25,
+  volumeCollapsePct: 0.7,
+  sellBuyRatio: 3,
+  maxLpUnlockedPct: 10,
+  maxTopHolderPct: 25,
+} as const;
