@@ -1,5 +1,4 @@
 "use client";
-
 import { useEffect, useState } from "react";
 import { BellRing, Share } from "lucide-react";
 import { getPushPublicKey, savePushSubscription, sendTestNotification } from "./push-actions";
@@ -12,95 +11,163 @@ function b64ToBytes(b64: string) {
   return Uint8Array.from(raw, (c) => c.charCodeAt(0));
 }
 
-/** Lock-screen notifications (Web Push). On iPhone this only works in the app added to the Home Screen. */
+/** A subscription created under an old VAPID key can never receive pushes
+ *  signed with the current key (the push service answers 403 forever), so
+ *  it must be dropped and recreated instead of blindly reused. */
+function subscriptionUsesKey(sub: PushSubscription, publicKey: string): boolean {
+  const current = sub.options.applicationServerKey;
+  if (!current) return false;
+  const expected = b64ToBytes(publicKey);
+  const actual = new Uint8Array(current);
+  return actual.length === expected.length && actual.every((value, i) => value === expected[i]);
+}
+
+/** Ensure this device has a subscription under the current VAPID key AND
+ *  that the server has it stored. Re-saving on every visit restores the
+ *  server row if it was deleted (e.g. in the vault cleanup) — otherwise
+ *  the UI said "on" while the engine had nowhere to send to. The save is
+ *  an idempotent upsert by endpoint. */
+async function syncSubscription(reg: ServiceWorkerRegistration): Promise<void> {
+  const key = await getPushPublicKey();
+  if (!key) throw new Error("Chave de notificações ainda não foi gerada pelo motor. Tente de novo em 1 minuto.");
+  let sub = await reg.pushManager.getSubscription();
+  if (sub && !subscriptionUsesKey(sub, key)) {
+    await sub.unsubscribe();
+    sub = null;
+  }
+  if (!sub) {
+    sub = await reg.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: b64ToBytes(key) as BufferSource,
+    });
+  }
+  const json = sub.toJSON() as { endpoint: string; keys: { p256dh: string; auth: string } };
+  const res = await savePushSubscription(json, navigator.userAgent);
+  if (!res.ok) throw new Error(res.message);
+}
+
+/** Lock-screen notifications (Web Push). On iPhone this only works from
+ *  the installed PWA (Add to Home Screen, iOS 16.4+): in Safari the Push
+ *  API is absent, so we show install instructions instead. */
 export function PushSetup() {
   const [state, setState] = useState<State>("checking");
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
+    let cancelled = false;
     void (async () => {
-      const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
-      const standalone = window.matchMedia("(display-mode: standalone)").matches || (navigator as unknown as { standalone?: boolean }).standalone === true;
-      if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
-        setState(ios && !standalone ? "needs_install" : "unsupported");
-        return;
-      }
+      const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
+      const standalone =
+        window.matchMedia("(display-mode: standalone)").matches ||
+        (navigator as { standalone?: boolean }).standalone === true;
+      if (isIos && !standalone) return setState("needs_install");
+      if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window))
+        return setState("unsupported");
       if (Notification.permission === "denied") return setState("denied");
       const reg = await navigator.serviceWorker.getRegistration();
-      const sub = await reg?.pushManager.getSubscription();
-      setState(sub && Notification.permission === "granted" ? "on" : "off");
-    })();
+      const sub = reg ? await reg.pushManager.getSubscription() : null;
+      if (!sub || Notification.permission !== "granted") return setState("off");
+      // Device says subscribed: only show "on" after the server confirms
+      // it has this endpoint stored under the current VAPID key.
+      try {
+        const registration = reg ?? (await navigator.serviceWorker.register("/sw.js"));
+        await syncSubscription(registration);
+        if (!cancelled) setState("on");
+      } catch {
+        if (!cancelled) {
+          setState("off");
+          setMsg({
+            ok: false,
+            text: "Não consegui sincronizar este aparelho com o servidor. Toque em Ativar notificações para tentar de novo.",
+          });
+        }
+      }
+    })().catch(() => {
+      if (!cancelled) setState("off");
+    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  const enable = async () => {
+  async function enable() {
     setBusy(true);
     setMsg(null);
     try {
-      // Permission first, straight from the tap (iOS requires a direct user gesture).
-      const perm = await Notification.requestPermission();
-      if (perm !== "granted") {
-        setState(perm === "denied" ? "denied" : "off");
-        return;
-      }
-      const key = await getPushPublicKey();
-      if (!key) throw new Error("Motor ainda não publicou a chave de notificações. Tente em 1 minuto.");
-      await navigator.serviceWorker.register("/sw.js");
-      const reg = await navigator.serviceWorker.ready;
-      const sub = (await reg.pushManager.getSubscription()) ?? (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(key) }));
-      const json = sub.toJSON() as { endpoint: string; keys: { p256dh: string; auth: string } };
-      const r = await savePushSubscription(json, navigator.userAgent);
-      setMsg({ ok: r.ok, text: r.message });
-      if (r.ok) setState("on");
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") return setState(permission === "denied" ? "denied" : "off");
+      const reg = await navigator.serviceWorker.register("/sw.js");
+      await navigator.serviceWorker.ready;
+      await syncSubscription(reg);
+      setState("on");
+      setMsg({ ok: true, text: "Notificações ativadas neste aparelho." });
     } catch (e) {
-      setMsg({ ok: false, text: (e as Error).message });
+      setMsg({ ok: false, text: e instanceof Error ? e.message : "Falha ao ativar." });
     } finally {
       setBusy(false);
     }
-  };
+  }
 
-  const test = async () => {
+  async function test() {
     setBusy(true);
-    const r = await sendTestNotification();
-    setMsg({ ok: r.ok, text: r.message });
-    setBusy(false);
-  };
+    setMsg(null);
+    try {
+      const res = await sendTestNotification();
+      setMsg({ ok: res.ok, text: res.message });
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
-    <div className="space-y-3 pt-3 mt-3 border-t border-line">
-      <p className="text-[13px] font-medium flex items-center gap-2">
-        <BellRing size={14} className="text-[#B8F548]" /> Notificações na tela de bloqueio
+    <div className="space-y-2">
+      <p className="flex items-center gap-1.5 text-[13px] font-medium text-ink">
+        <BellRing size={14} /> Notificações push (celular)
       </p>
       {state === "needs_install" && (
-        <div className="text-[12px] text-muted space-y-1">
-          <p>No iPhone, as notificações só funcionam com o GoStock.IA instalado na Tela de Início:</p>
-          <p className="flex items-center gap-1.5">
-            1. No Safari, toque em <Share size={13} className="inline text-ink" /> <b className="text-ink">Compartilhar</b>
+        <div className="space-y-1 text-[12px] text-muted">
+          <p>No iPhone, as notificações só funcionam com o app na Tela de Início:</p>
+          <p className="flex items-center gap-1">
+            1. No Safari, toque em <Share size={13} /> Compartilhar
           </p>
-          <p>2. <b className="text-ink">Adicionar à Tela de Início</b></p>
-          <p>3. Abra pelo ícone novo e volte aqui em Ajustes.</p>
+          <p>
+            2. <b className="text-ink">Adicionar à Tela de Início</b>
+          </p>
+          <p>3. Abra pelo ícone novo, volte aqui em Ajustes e toque em Ativar notificações</p>
         </div>
       )}
-      {state === "unsupported" && <p className="text-[12px] text-muted">Este navegador não suporta notificações push.</p>}
-      {state === "denied" && <p className="text-[12px] text-[#ff8a95]">Notificações bloqueadas. No iPhone: Ajustes → Notificações → GoStock.IA → Permitir.</p>}
+      {state === "unsupported" && (
+        <p className="text-[12px] text-muted">Este navegador não suporta notificações push.</p>
+      )}
+      {state === "denied" && (
+        <p className="text-[12px] text-muted">
+          Notificações bloqueadas. Libere em Ajustes do iPhone → Notificações → GoStock e volte aqui.
+        </p>
+      )}
       {(state === "off" || state === "on") && (
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {state === "off" ? (
-            <button className="btn-primary !h-10" disabled={busy} onClick={enable}>
+            <button type="button" className="btn-primary" disabled={busy} onClick={enable}>
               {busy ? "Ativando…" : "Ativar notificações"}
             </button>
           ) : (
-            <span className="chip text-[#1fd17a] border-[#1fd17a]/40">ATIVAS NESTE APARELHO</span>
-          )}
-          {state === "on" && (
-            <button className="btn-ghost !border-line !h-10" disabled={busy} onClick={test}>
-              Enviar teste
-            </button>
+            <>
+              <span className="chip text-[11px] text-[#3fb950]">✓ Ativas e sincronizadas neste aparelho</span>
+              <button type="button" className="btn-ghost" disabled={busy} onClick={test}>
+                {busy ? "Enviando…" : "Enviar teste"}
+              </button>
+            </>
           )}
         </div>
       )}
-      <p className="text-[11px] text-muted">Chegam com o app fechado: compras, vendas, lucro/perda, depósitos, saques, aprovações e alertas de risco.</p>
-      {msg && <p className={`text-[12px] ${msg.ok ? "text-[#1fd17a]" : "text-[#ff8a95]"}`}>{msg.text}</p>}
+      <p className="text-[11px] text-muted">
+        Você recebe na tela de bloqueio: entrada e saída de operações do robô, lucro/prejuízo
+        realizado, erros e parada do motor, e o resumo do dia.
+      </p>
+      {msg && (
+        <p className={`text-[12px] ${msg.ok ? "text-[#3fb950]" : "text-[#f85149]"}`}>{msg.text}</p>
+      )}
     </div>
   );
 }
